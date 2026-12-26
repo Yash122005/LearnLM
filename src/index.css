@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+/* Enable class-based dark mode (`<html class="dark">`) in Tailwind CSS v4. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Semantic design tokens for LearnLM.
+ * - Light mode uses the warm technical off-white + rich gold palette.
+ * - Dark mode uses the Deep Obsidian (#09090B) + Electric Yellow (#FACC15) palette.
+ * Both keep dark ink (#09090B) on yellow/gold buttons for WCAG AAA contrast.
+ */
+:root,
+[data-theme="light"] {
+  font-family: Inter, system-ui, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  color-scheme: light;
+
+  /* Surfaces & Elevation */
+  --surface-main: #f8f8f7;
+  --surface-card: #ffffff;
+  --surface-secondary: #f1f1ef;
+  --surface-hover: #e7e7e4;
+
+  /* Borders & Dividers */
+  --line-border: #e4e4e7;
+  --line-border-strong: #d4d4d8;
+  --line-border-accent: rgba(202, 138, 4, 0.45);
+
+  /* Brand & Primary Actions */
+  --brand-primary: #eab308;
+  --brand-primary-hover: #ca8a04;
+  --brand-accent: #a16207;
+  --brand-accent-soft: rgba(234, 179, 8, 0.14);
+  --brand-primary-text: #09090b;
+
+  /* Typography */
+  --ink-main: #09090b;
+  --ink-secondary: #52525b;
+  --ink-muted: #71717a;
+
+  /* Status Tokens (darkened for light surfaces) */
+  --status-thinking: #b45309;
+  --status-tool: #0284c7;
+  --status-warning: #b45309;
+  --status-success: #15803d;
+  --status-error: #dc2626;
+}
+
+:root.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces & Elevation */
+  --surface-main: #09090b;
+  --surface-card: #141416;
+  --surface-secondary: #111113;
+  --surface-hover: #1f1f23;
+
+  /* Borders & Dividers */
+  --line-border: #27272a;
+  --line-border-strong: #3f3f46;
+  --line-border-accent: rgba(250, 204, 21, 0.45);
+
+  /* Brand & Primary Actions */
+  --brand-primary: #facc15;
+  --brand-primary-hover: #fde047;
+  --brand-accent: #facc15;
+  --brand-accent-soft: rgba(250, 204, 21, 0.12);
+  --brand-primary-text: #09090b;
+
+  /* Typography */
+  --ink-main: #fafafa;
+  --ink-secondary: #d4d4d8;
+  --ink-muted: #a1a1aa;
+
+  /* Status Tokens */
+  --status-thinking: #f59e0b;
+  --status-tool: #38bdf8;
+  --status-warning: #f59e0b;
+  --status-success: #22c55e;
+  --status-error: #f87171;
+}
+
+/* Expose tokens as Tailwind v4 utility classes. */
+@theme inline {
+  --color-main: var(--surface-main);
+  --color-secondary: var(--surface-secondary);
+  --color-card: var(--surface-card);
+  --color-hover: var(--surface-hover);
+
+  --color-border: var(--line-border);
+  --color-border-strong: var(--line-border-strong);
+  --color-border-accent: var(--line-border-accent);
+
+  --color-primary: var(--brand-primary);
+  --color-primary-hover: var(--brand-primary-hover);
+  --color-primary-foreground: var(--brand-primary-text);
+  --color-accent: var(--brand-accent);
+  --color-accent-soft: var(--brand-accent-soft);
+
+  --color-foreground: var(--ink-main);
+  --color-foreground-secondary: var(--ink-secondary);
+  --color-muted: var(--ink-muted);
+
+  --color-thinking: var(--status-thinking);
+  --color-tool: var(--status-tool);
+  --color-success: var(--status-success);
+  --color-warning: var(--status-warning);
+  --color-error: var(--status-error);
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background-color: var(--surface-main);
+  color: var(--ink-main);
+  accent-color: var(--brand-primary);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+/* Text selection styling with primary yellow/gold & dark ink for WCAG AAA contrast */
+::selection {
+  background-color: var(--brand-primary);
+  color: var(--brand-primary-text);
+}
+
+::-moz-selection {
+  background-color: var(--brand-primary);
+  color: var(--brand-primary-text);
+}
+
+/* Native <select> options highlight with primary yellow/gold */
+select option:checked,
+select option:hover {
+  background-color: var(--brand-primary);
+  color: var(--brand-primary-text);
+}
+
+/* Consistent keyboard focus ring across interactive controls */
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}

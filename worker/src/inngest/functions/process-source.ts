@@ -115,7 +115,7 @@ export const processSource = inngest.createFunction(
       },
     ],
     onFailure: async ({ event, error }) => {
-      const sourceId = event.data.event.data.sourceId;
+      const sourceId = event.data.event?.data?.sourceId;
       if (!sourceIdSchema.safeParse(sourceId).success) {
         return;
       }

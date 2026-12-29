@@ -10,6 +10,11 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Modal } from "../../../components/ui/Modal";
 import { ChatPanel } from "../../chat/components/ChatPanel";
+import { QuizRunner } from "../../quizzes/components/QuizRunner";
+import { QuizSettingsForm } from "../../quizzes/components/QuizSettingsForm";
+import { useGenerateQuiz, useLoadQuiz } from "../../quizzes/hooks/useQuizzes";
+import type { QuizSettingsFormValues } from "../../quizzes/schemas/quiz.schema";
+import type { GeneratedQuizSession } from "../../quizzes/types/quiz.types";
 import { useSources } from "../../sources/hooks/useSources";
 import { SourcesPanel } from "../../sources/components/SourcesPanel";
 import { NotebookForm } from "../components/NotebookForm";
@@ -48,6 +53,12 @@ export default function NotebookPage() {
 
   const updateNotebookMutation = useUpdateNotebook();
   const deleteNotebookMutation = useDeleteNotebook();
+  const generateQuizMutation = useGenerateQuiz(notebookId ?? "");
+  const loadQuizMutation = useLoadQuiz();
+
+  const readySourceCount = sources.filter(
+    (source) => source.status === "ready"
+  ).length;
 
   // Desktop panel state: Study Tools starts open on wide desktop (>=1280px), collapsed on laptop.
   const [isSourcesOpen, setIsSourcesOpen] = useState(true);
@@ -62,6 +73,15 @@ export default function NotebookPage() {
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // Day 6 Stages 3–4: Quiz generation modal + active quiz runner in the center panel.
+  const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [openQuizError, setOpenQuizError] = useState<string | null>(null);
+  const [loadingQuizId, setLoadingQuizId] = useState<string | null>(null);
+  const [activeQuiz, setActiveQuiz] = useState<GeneratedQuizSession | null>(
+    null
+  );
 
   const isNotFound =
     error instanceof NotebookServiceError &&
@@ -102,6 +122,49 @@ export default function NotebookPage() {
           ? mutationError.message
           : "Unable to delete notebook right now. Please try again."
       );
+    }
+  }
+
+  async function handleGenerateQuizSubmit(values: QuizSettingsFormValues) {
+    if (!notebook) return;
+    setQuizError(null);
+    setOpenQuizError(null);
+
+    try {
+      const session = await generateQuizMutation.mutateAsync({
+        questionCount: values.questionCount,
+        difficulty: values.difficulty,
+        questionType: values.questionType,
+        topic: values.topic || undefined,
+      });
+      setActiveQuiz(session);
+      setIsQuizModalOpen(false);
+      setMobileTab("chat");
+    } catch (mutationError) {
+      setQuizError(
+        mutationError instanceof Error
+          ? mutationError.message
+          : "Unable to generate a quiz right now. Please try again."
+      );
+    }
+  }
+
+  async function handleOpenSavedQuiz(quizId: string) {
+    setOpenQuizError(null);
+    setLoadingQuizId(quizId);
+
+    try {
+      const session = await loadQuizMutation.mutateAsync(quizId);
+      setActiveQuiz(session);
+      setMobileTab("chat");
+    } catch (mutationError) {
+      setOpenQuizError(
+        mutationError instanceof Error
+          ? mutationError.message
+          : "Unable to open this quiz right now."
+      );
+    } finally {
+      setLoadingQuizId(null);
     }
   }
 
@@ -195,7 +258,7 @@ export default function NotebookPage() {
         {(
           [
             { id: "sources", label: `Sources (${sources.length})`, Icon: FileText },
-            { id: "chat", label: "Chat", Icon: MessageSquare },
+            { id: "chat", label: activeQuiz ? "Quiz" : "Chat", Icon: MessageSquare },
             { id: "study", label: "Study", Icon: Sparkles },
           ] as const
         ).map(({ id, label, Icon }) => {
@@ -235,13 +298,22 @@ export default function NotebookPage() {
           </div>
         </aside>
 
-        {/* Center Panel: AI Chat (primary flexible workspace) */}
+        {/* Center Panel: AI Chat or Active Quiz Runner (keeps ChatPanel mounted to preserve messages) */}
         <main
           className={`min-h-0 min-w-0 flex-1 ${
             mobileTab === "chat" ? "block" : "hidden"
           } lg:block`}
         >
-          <ChatPanel notebookId={notebook.id} />
+          <div className={activeQuiz ? "hidden" : "h-full"}>
+            <ChatPanel notebookId={notebook.id} />
+          </div>
+          {activeQuiz && (
+            <QuizRunner
+              key={activeQuiz.quiz.id}
+              session={activeQuiz}
+              onExit={() => setActiveQuiz(null)}
+            />
+          )}
         </main>
 
         {/* Right Panel: Study Tools */}
@@ -255,10 +327,46 @@ export default function NotebookPage() {
           }`}
         >
           <div className="h-full w-full lg:w-[268px]">
-            <StudyToolsPanel />
+            <StudyToolsPanel
+              notebookId={notebook.id}
+              readySourceCount={readySourceCount}
+              activeQuizId={activeQuiz?.quiz.id ?? null}
+              loadingQuizId={loadingQuizId}
+              openQuizError={openQuizError}
+              onOpenGenerateQuiz={() => {
+                setQuizError(null);
+                setIsQuizModalOpen(true);
+              }}
+              onOpenSavedQuiz={handleOpenSavedQuiz}
+              onQuizDeleted={(deletedId) => {
+                if (activeQuiz?.quiz.id === deletedId) {
+                  setActiveQuiz(null);
+                }
+              }}
+            />
           </div>
         </aside>
       </div>
+
+      {/* Generate quiz modal */}
+      <Modal
+        open={isQuizModalOpen}
+        title="Generate Quiz"
+        description="Configure your practice quiz grounded in this notebook's ready sources."
+        onClose={() => {
+          if (!generateQuizMutation.isPending) {
+            setIsQuizModalOpen(false);
+          }
+        }}
+      >
+        <QuizSettingsForm
+          isSubmitting={generateQuizMutation.isPending}
+          serverError={quizError}
+          readySourceCount={readySourceCount}
+          onSubmit={handleGenerateQuizSubmit}
+          onCancel={() => setIsQuizModalOpen(false)}
+        />
+      </Modal>
 
       {/* Edit notebook modal */}
       <Modal

@@ -14,70 +14,61 @@ import type { Source, SourceStatus, SourceType } from "../types/source.types";
 
 interface SourceListItemProps {
   source: Source;
+  selected: boolean;
+  onToggleSelect: (sourceId: string) => void;
   onDelete: (source: Source) => void;
   onRetryProcess: (source: Source) => void;
   isRetrying?: boolean;
   onOpenError: (message: string) => void;
 }
 
-// Friendly label and icon for each source type.
 const SOURCE_TYPE_META: Record<
   SourceType,
   { label: string; Icon: typeof FileText }
 > = {
   pdf: { label: "PDF", Icon: FileText },
-  text: { label: "Text", Icon: FileText },
+  text: { label: "TXT", Icon: FileText },
   vtt: { label: "VTT", Icon: Subtitles },
-  youtube: { label: "YouTube", Icon: PlayCircle },
-  web: { label: "Webpage", Icon: Globe },
+  youtube: { label: "YT", Icon: PlayCircle },
+  web: { label: "Web", Icon: Globe },
 };
 
-// Semantic status badges powered by the LearnLM color tokens.
 const STATUS_META: Record<SourceStatus, { label: string; className: string }> = {
   queued: {
     label: "Queued",
-    className: "bg-secondary text-muted border border-border",
+    className: "border border-border bg-secondary text-muted",
   },
   processing: {
     label: "Processing",
-    className: "bg-warning/15 text-warning border border-warning/30",
+    className: "border border-warning/30 bg-warning/15 text-warning",
   },
   ready: {
     label: "Ready",
-    className: "bg-success/15 text-success border border-success/30",
+    className: "border border-success/30 bg-success/15 text-success",
   },
   failed: {
     label: "Failed",
-    className: "bg-error/15 text-error border border-error/30",
+    className: "border border-error/30 bg-error/15 text-error",
   },
 };
 
-function formatDate(isoDate: string): string {
+function formatShortDate(isoDate: string): string {
   const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
+  if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
-    year: "numeric",
   });
 }
 
-function getDisplayHost(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
-}
-
 /**
- * Displays one source row with its type, processing status, link or
- * short-lived signed file preview button, and delete button.
+ * Compact source row designed for the left Sources sidebar panel.
+ * Includes selection checkbox, type icon, status badge, date, open, process/retry, and delete.
  */
 export function SourceListItem({
   source,
+  selected,
+  onToggleSelect,
   onDelete,
   onRetryProcess,
   isRetrying = false,
@@ -89,7 +80,6 @@ export function SourceListItem({
   const statusMeta = STATUS_META[source.status];
   const Icon = typeMeta.Icon;
 
-  // Opens private files with a short-lived signed URL (expires in 60 seconds).
   async function handleOpenPrivateFile() {
     if (!source.storage_path) return;
     setOpeningFile(true);
@@ -109,92 +99,107 @@ export function SourceListItem({
   }
 
   return (
-    <li className="flex flex-col gap-3 rounded-xl border border-border bg-secondary p-4 transition hover:border-primary/40 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex min-w-0 items-start gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent border border-primary/25">
-          <Icon className="h-5 w-5" />
-        </div>
+    <li
+      className={`group rounded-lg border p-2.5 transition ${
+        selected
+          ? "border-primary/40 bg-card"
+          : "border-border bg-card/60 hover:border-border-strong hover:bg-card"
+      }`}
+    >
+      <div className="flex items-start gap-2">
+        {/* Selection checkbox */}
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => onToggleSelect(source.id)}
+          aria-label={`Select ${source.title}`}
+          className="mt-1 h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-border accent-primary"
+        />
 
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-foreground">
-            {source.title}
-          </p>
+        {/* Icon + title + metadata */}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Icon className="h-3.5 w-3.5 shrink-0 text-accent" />
+              <p
+                className="truncate text-xs font-medium text-foreground"
+                title={source.title}
+              >
+                {source.title}
+              </p>
+            </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-            <span className="rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
+            <button
+              type="button"
+              onClick={() => onDelete(source)}
+              aria-label={`Delete ${source.title}`}
+              title="Delete source"
+              className="shrink-0 rounded p-1 text-muted opacity-70 transition hover:bg-error/15 hover:text-error hover:opacity-100"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+            <span className="rounded bg-secondary px-1.5 py-0.5 font-medium text-muted">
               {typeMeta.label}
             </span>
             <span
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${statusMeta.className}`}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${statusMeta.className}`}
             >
               {source.status === "processing" && (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
               )}
               {statusMeta.label}
             </span>
-            <span>Added {formatDate(source.created_at)}</span>
+            <span className="text-muted">{formatShortDate(source.created_at)}</span>
           </div>
 
-          {source.original_url && (
-            <p className="mt-1 truncate text-xs text-muted">
-              {getDisplayHost(source.original_url)}
-            </p>
-          )}
-
           {source.status === "failed" && (
-            <p className="mt-1 text-xs text-error">
-              {source.error_message ||
-                "This source could not be processed. You can retry or delete it."}
+            <p className="mt-1.5 text-[11px] leading-snug text-error">
+              {source.error_message || "Processing failed."}
             </p>
           )}
+
+          {/* Compact row actions */}
+          <div className="mt-2 flex items-center gap-2">
+            {source.original_url ? (
+              <a
+                href={source.original_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted transition hover:text-accent"
+              >
+                Open link
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            ) : source.storage_path ? (
+              <button
+                type="button"
+                onClick={handleOpenPrivateFile}
+                disabled={openingFile}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted transition hover:text-accent disabled:opacity-60"
+              >
+                {openingFile ? "Opening..." : "Open file"}
+                <ExternalLink className="h-3 w-3" />
+              </button>
+            ) : null}
+
+            {(source.status === "failed" || source.status === "queued") && (
+              <button
+                type="button"
+                onClick={() => onRetryProcess(source)}
+                disabled={isRetrying}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-accent transition hover:underline disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${isRetrying ? "animate-spin" : ""}`}
+                />
+                {source.status === "failed" ? "Retry" : "Process"}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-        {(source.status === "failed" || source.status === "queued") && (
-          <button
-            type="button"
-            onClick={() => onRetryProcess(source)}
-            disabled={isRetrying}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary/50 hover:text-primary-hover disabled:opacity-60"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isRetrying ? "animate-spin" : ""}`}
-            />
-            {source.status === "failed" ? "Retry" : "Process"}
-          </button>
-        )}
-
-        {source.original_url ? (
-          <a
-            href={source.original_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary/50 hover:text-primary-hover"
-          >
-            Open link
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        ) : source.storage_path ? (
-          <button
-            type="button"
-            onClick={handleOpenPrivateFile}
-            disabled={openingFile}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary/50 hover:text-primary-hover disabled:opacity-60"
-          >
-            {openingFile ? "Opening..." : "Open file"}
-            <ExternalLink className="h-3.5 w-3.5" />
-          </button>
-        ) : null}
-
-        <button
-          type="button"
-          onClick={() => onDelete(source)}
-          aria-label={`Delete ${source.title}`}
-          className="rounded-lg p-1.5 text-muted transition hover:bg-error/15 hover:text-error"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
       </div>
     </li>
   );

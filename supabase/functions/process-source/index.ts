@@ -9,26 +9,7 @@
 //   - INNGEST_BASE_URL (e.g., http://host.docker.internal:8288 for local Inngest Dev Server)
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function jsonResponse(body: Record<string, unknown>, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      ...corsHeaders,
-      "Content-Type": "application/json",
-    },
-  });
-}
+import { corsHeaders, jsonResponse, UUID_REGEX } from "../_shared/cors.ts";
 
 Deno.serve(async (req: Request) => {
   // Handle CORS preflight from the Vite browser app.

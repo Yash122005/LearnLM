@@ -2,17 +2,19 @@ import { useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
-  BookOpen,
-  Calendar,
-  Pencil,
+  FileText,
+  MessageSquare,
   RefreshCw,
-  Trash2,
+  Sparkles,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { AppLayout } from "../../../components/layout/AppLayout";
 import { Modal } from "../../../components/ui/Modal";
-import { SourcesSection } from "../../sources/components/SourcesSection";
+import { ChatPanel } from "../../chat/components/ChatPanel";
+import { useSources } from "../../sources/hooks/useSources";
+import { SourcesPanel } from "../../sources/components/SourcesPanel";
 import { NotebookForm } from "../components/NotebookForm";
+import { NotebookHeader } from "../components/NotebookHeader";
+import { StudyToolsPanel } from "../components/StudyToolsPanel";
 import {
   useDeleteNotebook,
   useNotebook,
@@ -21,24 +23,14 @@ import {
 import type { NotebookFormValues } from "../schemas/notebook.schema";
 import { NotebookServiceError } from "../services/notebook.service";
 
-function formatDateTime(isoDate: string): string {
-  const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
+type MobileTab = "sources" | "chat" | "study";
 
 /**
- * Detail view for a single notebook (`/notebooks/:notebookId`).
- * Supports viewing, editing, deleting, and managing sources.
+ * Full-viewport, NotebookLM-inspired 3-panel AI learning workspace:
+ * - Left:   SourcesPanel (collapsible, ~280px)
+ * - Center: ChatPanel (flexible main area)
+ * - Right:  StudyToolsPanel (collapsible, ~268px)
+ * On tablet/mobile (< 1024px), switches smoothly to Sources / Chat / Study tabs.
  */
 export default function NotebookPage() {
   const { notebookId } = useParams<{ notebookId: string }>();
@@ -52,10 +44,20 @@ export default function NotebookPage() {
     refetch,
     isFetching,
   } = useNotebook(notebookId);
+  const { data: sources = [] } = useSources(notebookId);
 
   const updateNotebookMutation = useUpdateNotebook();
   const deleteNotebookMutation = useDeleteNotebook();
 
+  // Desktop panel state: Study Tools starts open on wide desktop (>=1280px), collapsed on laptop.
+  const [isSourcesOpen, setIsSourcesOpen] = useState(true);
+  const [isStudyOpen, setIsStudyOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1280 : true
+  );
+  // Tablet/mobile active tab (Chat is the default).
+  const [mobileTab, setMobileTab] = useState<MobileTab>("chat");
+
+  // Edit/Delete modals
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -103,53 +105,48 @@ export default function NotebookPage() {
     }
   }
 
-  return (
-    <AppLayout>
-      <div className="mb-6">
-        <Link
-          to="/dashboard"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-muted transition hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to notebooks
-        </Link>
-      </div>
-
-      {isLoading ? (
-        <div
-          className="animate-pulse rounded-2xl border border-border bg-card p-8"
-          aria-label="Loading notebook"
-        >
-          <div className="h-8 w-1/2 rounded bg-secondary" />
-          <div className="mt-4 h-4 w-3/4 rounded bg-secondary/70" />
-          <div className="mt-2 h-4 w-2/3 rounded bg-secondary/70" />
-          <div className="mt-8 h-32 w-full rounded-xl bg-secondary/70" />
+  if (isLoading) {
+    return (
+      <div className="flex h-screen flex-col bg-main">
+        <div className="h-14 shrink-0 border-b border-border bg-secondary" />
+        <div className="flex flex-1 overflow-hidden">
+          <div className="hidden w-[280px] animate-pulse border-r border-border bg-secondary lg:block" />
+          <div className="flex-1 animate-pulse bg-main p-8">
+            <div className="mx-auto h-8 w-1/3 rounded bg-secondary" />
+          </div>
+          <div className="hidden w-[268px] animate-pulse border-l border-border bg-secondary xl:block" />
         </div>
-      ) : isError || !notebook ? (
+      </div>
+    );
+  }
+
+  if (isError || !notebook) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-main px-4">
         <div
           role="alert"
-          className="flex flex-col items-center justify-center rounded-2xl border border-border bg-card px-6 py-14 text-center"
+          className="w-full max-w-md rounded-xl border border-border bg-card p-8 text-center"
         >
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-error/15 text-error">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-error/15 text-error">
             <AlertCircle className="h-6 w-6" />
           </div>
           <h1 className="mt-4 text-lg font-semibold text-foreground">
             {isNotFound ? "Notebook not found" : "Unable to load notebook"}
           </h1>
-          <p className="mt-1 max-w-md text-sm text-muted">
+          <p className="mt-1 text-sm text-muted">
             {isNotFound
               ? "This notebook does not exist or you do not have permission to view it."
               : error instanceof Error
                 ? error.message
                 : "Something went wrong while loading this notebook."}
           </p>
-          <div className="mt-6 flex items-center gap-3">
+          <div className="mt-6 flex items-center justify-center gap-2.5">
             {!isNotFound && (
               <button
                 type="button"
                 onClick={() => refetch()}
                 disabled={isFetching}
-                className="inline-flex items-center gap-2 rounded-lg border border-border bg-secondary px-4 py-2 text-sm font-medium text-foreground transition hover:bg-card disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary px-4 py-2 text-sm font-medium text-foreground hover:bg-card disabled:opacity-60"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`}
@@ -159,157 +156,184 @@ export default function NotebookPage() {
             )}
             <Link
               to="/dashboard"
-              className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary-hover"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
             >
-              Go to dashboard
+              <ArrowLeft className="h-4 w-4" />
+              Back to notebooks
             </Link>
           </div>
         </div>
-      ) : (
-        <div className="space-y-6">
-          {/* Notebook overview card */}
-          <section className="rounded-2xl border border-border bg-card p-6 shadow-xs sm:p-8">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-                    <BookOpen className="h-5 w-5" />
-                  </div>
-                  <h1 className="truncate text-2xl font-semibold tracking-tight text-foreground">
-                    {notebook.title}
-                  </h1>
-                </div>
-                <p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-muted">
-                  {notebook.description ?? "No description added yet."}
-                </p>
-              </div>
+      </div>
+    );
+  }
 
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFormError(null);
-                    setIsEditOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-2 text-sm font-medium text-foreground transition hover:border-primary/50"
-                >
-                  <Pencil className="h-4 w-4" />
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteError(null);
-                    setIsDeleteOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm font-medium text-error transition hover:bg-error/20"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete
-                </button>
-              </div>
-            </div>
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-main text-foreground">
+      {/* Compact global notebook header */}
+      <NotebookHeader
+        title={notebook.title}
+        sourceCount={sources.length}
+        isSourcesOpen={isSourcesOpen}
+        isStudyOpen={isStudyOpen}
+        onToggleSources={() => setIsSourcesOpen((prev) => !prev)}
+        onToggleStudy={() => setIsStudyOpen((prev) => !prev)}
+        onEdit={() => {
+          setFormError(null);
+          setIsEditOpen(true);
+        }}
+        onDelete={() => {
+          setDeleteError(null);
+          setIsDeleteOpen(true);
+        }}
+      />
 
-            <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 border-t border-border/70 pt-4 text-xs text-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-accent" />
-                Created {formatDateTime(notebook.created_at)}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-accent" />
-                Updated {formatDateTime(notebook.updated_at)}
-              </span>
-            </div>
-          </section>
+      {/* Tablet / mobile 3-tab switcher (hidden on desktop >= lg) */}
+      <nav
+        aria-label="Workspace panels"
+        className="grid shrink-0 grid-cols-3 border-b border-border bg-secondary lg:hidden"
+      >
+        {(
+          [
+            { id: "sources", label: `Sources (${sources.length})`, Icon: FileText },
+            { id: "chat", label: "Chat", Icon: MessageSquare },
+            { id: "study", label: "Study", Icon: Sparkles },
+          ] as const
+        ).map(({ id, label, Icon }) => {
+          const active = mobileTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMobileTab(id)}
+              className={`flex h-11 items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
+                active
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted hover:text-foreground"
+              }`}
+            >
+              <Icon className={`h-3.5 w-3.5 ${active ? "text-accent" : ""}`} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-          {/* Source management workspace */}
-          <SourcesSection notebookId={notebook.id} />
+      {/* Main 3-panel body — zero page scroll, each panel scrolls independently */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Panel: Sources */}
+        <aside
+          className={`shrink-0 overflow-hidden transition-all duration-200 ${
+            mobileTab === "sources" ? "block w-full" : "hidden"
+          } lg:block ${
+            isSourcesOpen
+              ? "lg:w-[276px] lg:border-r lg:border-border"
+              : "lg:w-0 lg:border-r-0"
+          }`}
+        >
+          <div className="h-full w-full lg:w-[276px]">
+            <SourcesPanel notebookId={notebook.id} />
+          </div>
+        </aside>
 
-          {/* Placeholder for upcoming LearnLM AI features */}
-          <section className="rounded-2xl border border-dashed border-border bg-secondary p-6 text-center">
-            <h2 className="text-sm font-semibold text-foreground">
-              AI study tools coming soon
-            </h2>
-            <p className="mx-auto mt-1 max-w-md text-xs text-muted">
-              Document parsing, embeddings, RAG chat, quizzes, and flashcards
-              will be added in upcoming milestones.
-            </p>
-          </section>
+        {/* Center Panel: AI Chat (primary flexible workspace) */}
+        <main
+          className={`min-h-0 min-w-0 flex-1 ${
+            mobileTab === "chat" ? "block" : "hidden"
+          } lg:block`}
+        >
+          <ChatPanel notebookId={notebook.id} />
+        </main>
 
-          {/* Edit modal */}
-          <Modal
-            open={isEditOpen}
-            title="Edit notebook"
-            description="Update the title or description for this notebook."
-            onClose={() => {
-              if (!updateNotebookMutation.isPending) {
-                setIsEditOpen(false);
-              }
-            }}
+        {/* Right Panel: Study Tools */}
+        <aside
+          className={`shrink-0 overflow-hidden transition-all duration-200 ${
+            mobileTab === "study" ? "block w-full" : "hidden"
+          } lg:block ${
+            isStudyOpen
+              ? "lg:w-[268px] lg:border-l lg:border-border"
+              : "lg:w-0 lg:border-l-0"
+          }`}
+        >
+          <div className="h-full w-full lg:w-[268px]">
+            <StudyToolsPanel />
+          </div>
+        </aside>
+      </div>
+
+      {/* Edit notebook modal */}
+      <Modal
+        open={isEditOpen}
+        title="Edit notebook"
+        description="Update the title or description for this notebook."
+        onClose={() => {
+          if (!updateNotebookMutation.isPending) {
+            setIsEditOpen(false);
+          }
+        }}
+      >
+        <NotebookForm
+          defaultValues={{
+            title: notebook.title,
+            description: notebook.description,
+          }}
+          submitLabel="Save changes"
+          submittingLabel="Saving..."
+          isSubmitting={updateNotebookMutation.isPending}
+          serverError={formError}
+          onSubmit={handleEditSubmit}
+          onCancel={() => setIsEditOpen(false)}
+        />
+      </Modal>
+
+      {/* Delete confirmation modal */}
+      <Modal
+        open={isDeleteOpen}
+        title="Delete notebook"
+        description="This action permanently deletes this notebook and cannot be undone."
+        onClose={() => {
+          if (!deleteNotebookMutation.isPending) {
+            setIsDeleteOpen(false);
+          }
+        }}
+      >
+        {deleteError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error"
           >
-            <NotebookForm
-              defaultValues={{
-                title: notebook.title,
-                description: notebook.description,
-              }}
-              submitLabel="Save changes"
-              submittingLabel="Saving..."
-              isSubmitting={updateNotebookMutation.isPending}
-              serverError={formError}
-              onSubmit={handleEditSubmit}
-              onCancel={() => setIsEditOpen(false)}
-            />
-          </Modal>
-
-          {/* Delete confirmation modal */}
-          <Modal
-            open={isDeleteOpen}
-            title="Delete notebook"
-            description="This action permanently deletes this notebook and cannot be undone."
-            onClose={() => {
-              if (!deleteNotebookMutation.isPending) {
-                setIsDeleteOpen(false);
-              }
-            }}
+            {deleteError}
+          </div>
+        )}
+        <p className="text-sm text-muted">
+          Are you sure you want to delete{" "}
+          <span className="font-semibold text-foreground">
+            {notebook.title}
+          </span>
+          ?
+        </p>
+        <div className="mt-6 flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsDeleteOpen(false)}
+            disabled={deleteNotebookMutation.isPending}
+            className="rounded-lg border border-border bg-secondary px-4 py-2 text-sm font-medium text-foreground transition hover:bg-card disabled:opacity-60"
           >
-            {deleteError && (
-              <div
-                role="alert"
-                className="mb-4 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error"
-              >
-                {deleteError}
-              </div>
-            )}
-            <p className="text-sm text-muted">
-              Are you sure you want to delete{" "}
-              <span className="font-semibold text-foreground">
-                {notebook.title}
-              </span>
-              ?
-            </p>
-            <div className="mt-6 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsDeleteOpen(false)}
-                disabled={deleteNotebookMutation.isPending}
-                className="rounded-lg border border-border bg-secondary px-4 py-2 text-sm font-medium text-foreground transition hover:bg-card disabled:opacity-60"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                disabled={deleteNotebookMutation.isPending}
-                className="rounded-lg bg-error px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {deleteNotebookMutation.isPending
-                  ? "Deleting..."
-                  : "Delete notebook"}
-              </button>
-            </div>
-          </Modal>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmDelete}
+            disabled={deleteNotebookMutation.isPending}
+            className="rounded-lg bg-error px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {deleteMutationLabel(deleteNotebookMutation.isPending)}
+          </button>
         </div>
-      )}
-    </AppLayout>
+      </Modal>
+    </div>
   );
+}
+
+function deleteMutationLabel(isPending: boolean): string {
+  return isPending ? "Deleting..." : "Delete notebook";
 }

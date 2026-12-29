@@ -2,7 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { getWorkerEnv } from "../../config/env.js";
 import { IngestionError } from "../../types/ingestion.types.js";
 
-// Official Gemini embedding model that supports Matryoshka truncation to 768 dims.
+// Official Gemini embedding model (must match supabase/functions/_shared/rag/semantic-search.ts).
 export const GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";
 export const EXPECTED_EMBEDDING_DIMENSIONS = 768;
 

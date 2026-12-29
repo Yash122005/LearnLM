@@ -1,0 +1,112 @@
+import { supabase } from "../../../lib/supabase/client";
+import type {
+  AskQuestionResponse,
+  ChatCitation,
+} from "../types/chat.types";
+
+const MAX_QUESTION_LENGTH = 2000;
+
+/**
+ * Formats seconds as `MM:SS` or `HH:MM:SS` (e.g., `83` -> `"1:23"`).
+ */
+export function formatCitationTimestamp(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/**
+ * Builds the readable label for a citation badge using ONLY real metadata:
+ * - PDF: title + page number (when present)
+ * - TXT: title
+ * - VTT / YouTube: title + timestamp range (when present)
+ * - Web: title (link rendered separately when URL is safe)
+ */
+export function formatCitationDetail(citation: ChatCitation): string {
+  if (citation.sourceType === "pdf" && citation.pageNumber !== null) {
+    return `p. ${citation.pageNumber}`;
+  }
+
+  if (
+    (citation.sourceType === "vtt" || citation.sourceType === "youtube") &&
+    citation.startSeconds !== null
+  ) {
+    const start = formatCitationTimestamp(citation.startSeconds);
+    if (
+      citation.endSeconds !== null &&
+      citation.endSeconds > citation.startSeconds
+    ) {
+      return `${start}–${formatCitationTimestamp(citation.endSeconds)}`;
+    }
+    return start;
+  }
+
+  return "";
+}
+
+/**
+ * Only allows http/https external links to prevent unsafe `javascript:` URLs.
+ */
+export function getSafeExternalUrl(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Calls the authenticated `chat` Supabase Edge Function.
+ * Never calls Gemini directly from the browser.
+ */
+export async function askNotebookQuestion(
+  notebookId: string,
+  question: string
+): Promise<AskQuestionResponse> {
+  const trimmed = question.trim();
+
+  if (!trimmed) {
+    throw new Error("Please enter a question.");
+  }
+
+  if (trimmed.length > MAX_QUESTION_LENGTH) {
+    throw new Error(
+      `Question is too long. Please keep it under ${MAX_QUESTION_LENGTH} characters.`
+    );
+  }
+
+  const { data, error } = await supabase.functions.invoke<AskQuestionResponse>(
+    "chat",
+    {
+      body: {
+        notebookId,
+        question: trimmed,
+      },
+    }
+  );
+
+  if (error) {
+    throw new Error(
+      "Unable to get an answer right now. Make sure the chat Edge Function is deployed and try again."
+    );
+  }
+
+  if (!data || typeof data.answer !== "string") {
+    throw new Error("Received an unexpected response from the chat service.");
+  }
+
+  return {
+    answer: data.answer,
+    citations: Array.isArray(data.citations) ? data.citations : [],
+  };
+}

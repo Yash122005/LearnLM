@@ -9,7 +9,7 @@ const MAX_QUESTION_LENGTH = 2000;
 /**
  * Formats seconds as `MM:SS` or `HH:MM:SS` (e.g., `83` -> `"1:23"`).
  */
-export function formatCitationTimestamp(totalSeconds: number): string {
+function formatCitationTimestamp(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(safe / 3600);
   const minutes = Math.floor((safe % 3600) / 60);

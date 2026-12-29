@@ -68,20 +68,6 @@ export async function signOut() {
 }
 
 /**
- * Fetches the currently authenticated user from Supabase.
- * Returns null if unauthenticated or if the request fails.
- */
-export async function getCurrentUser(): Promise<User | null> {
-  const { data, error } = await supabase.auth.getUser();
-
-  if (error) {
-    return null;
-  }
-
-  return data.user;
-}
-
-/**
  * Converts a Supabase Auth error into a short, user-friendly message
  * so internal error details are never shown directly in the UI.
  */
@@ -131,15 +117,3 @@ export function getAuthErrorMessage(
   return fallback;
 }
 
-/**
- * Fetches the current Supabase session, or null if none exists.
- */
-export async function getCurrentSession(): Promise<Session | null> {
-  const { data, error } = await supabase.auth.getSession();
-
-  if (error) {
-    return null;
-  }
-
-  return data.session;
-}

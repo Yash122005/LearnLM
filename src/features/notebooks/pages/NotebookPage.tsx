@@ -326,14 +326,10 @@ export default function NotebookPage() {
             disabled={deleteNotebookMutation.isPending}
             className="rounded-lg bg-error px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {deleteMutationLabel(deleteNotebookMutation.isPending)}
+            {deleteNotebookMutation.isPending ? "Deleting..." : "Delete notebook"}
           </button>
         </div>
       </Modal>
     </div>
   );
-}
-
-function deleteMutationLabel(isPending: boolean): string {
-  return isPending ? "Deleting..." : "Delete notebook";
 }

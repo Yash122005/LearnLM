@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const NOTEBOOK_TITLE_MIN = 1;
+const NOTEBOOK_TITLE_MIN = 1;
 export const NOTEBOOK_TITLE_MAX = 120;
 export const NOTEBOOK_DESCRIPTION_MAX = 500;
 

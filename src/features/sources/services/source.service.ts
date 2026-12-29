@@ -45,7 +45,7 @@ export class SourceServiceError extends Error {
  * Builds the required private storage path:
  * user-id/notebook-id/source-id/original.extension
  */
-export function buildSourceStoragePath(
+function buildSourceStoragePath(
   userId: string,
   notebookId: string,
   sourceId: string,

@@ -5,11 +5,11 @@ import type { FileSourceType, UrlSourceType } from "../types/source.types";
 export const SOURCES_BUCKET = "learnlm-sources";
 
 // Initial upload size limit: 10 MB (in bytes).
-export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 export const MAX_FILE_SIZE_LABEL = "10 MB";
 
 // Title length rules.
-export const SOURCE_TITLE_MIN = 1;
+const SOURCE_TITLE_MIN = 1;
 export const SOURCE_TITLE_MAX = 120;
 
 // Allowed file extensions, expected browser MIME types, and DB source types.
@@ -20,7 +20,7 @@ interface AllowedFileRule {
   allowedMimeTypes: string[];
 }
 
-export const ALLOWED_FILE_RULES: Record<string, AllowedFileRule> = {
+const ALLOWED_FILE_RULES: Record<string, AllowedFileRule> = {
   pdf: {
     sourceType: "pdf",
     allowedMimeTypes: ["application/pdf"],
@@ -70,7 +70,7 @@ function parseHttpUrl(value: string): URL | null {
  * Checks whether a URL belongs to a supported YouTube domain
  * and includes a path (not just the homepage).
  */
-export function isValidYouTubeUrl(value: string): boolean {
+function isValidYouTubeUrl(value: string): boolean {
   const parsed = parseHttpUrl(value);
   if (!parsed) return false;
 
@@ -92,7 +92,7 @@ export const sourceTitleSchema = z
   );
 
 // Validates a generic webpage URL (http or https only).
-export const webUrlSchema = z
+const webUrlSchema = z
   .string()
   .trim()
   .min(1, "Please enter a URL.")
@@ -101,7 +101,7 @@ export const webUrlSchema = z
   });
 
 // Validates a YouTube video or link URL.
-export const youtubeUrlSchema = z
+const youtubeUrlSchema = z
   .string()
   .trim()
   .min(1, "Please enter a YouTube URL.")

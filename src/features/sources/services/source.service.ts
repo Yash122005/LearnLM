@@ -1,5 +1,6 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabase/client";
+import { extractEdgeFunctionError } from "../../../utils/edgeFunctionError";
 import { notebookIdSchema } from "../../notebooks/schemas/notebook.schema";
 import {
   createUrlSourceSchema,
@@ -365,10 +366,10 @@ export async function triggerSourceProcessing(sourceId: string): Promise<void> {
   });
 
   if (error) {
-    throw new SourceServiceError(
-      "Source was saved, but background processing could not be started right now.",
-      "REQUEST_FAILED",
-      { cause: error }
+    const message = await extractEdgeFunctionError(
+      error,
+      "Source was saved, but background processing could not be started right now."
     );
+    throw new SourceServiceError(message, "REQUEST_FAILED", { cause: error });
   }
 }

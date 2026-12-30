@@ -225,8 +225,14 @@ export function SourcesPanel({ notebookId }: SourcesPanelProps) {
         </button>
 
         {sources.length > 0 && (
-          <label className="flex cursor-pointer items-center justify-between px-1 text-[11px] text-muted">
-            <span>Select all sources</span>
+          <label
+            className="flex cursor-pointer items-center justify-between px-1 text-[11px] text-muted"
+            title="Selection is currently visual only — chat, quizzes, and flashcards use all ready sources."
+          >
+            <span>
+              Select all{" "}
+              <span className="text-[10px] opacity-80">(visual only)</span>
+            </span>
             <input
               type="checkbox"
               checked={allSelected}

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { getSourceSignedUrl } from "../services/source.service";
 import { formatShortDate } from "../../../utils/formatDate";
+import { getSafeExternalUrl } from "../../../utils/safeUrl";
 import type { Source, SourceStatus, SourceType } from "../types/source.types";
 
 interface SourceListItemProps {
@@ -71,6 +72,7 @@ export function SourceListItem({
   const typeMeta = SOURCE_TYPE_META[source.source_type];
   const statusMeta = STATUS_META[source.status];
   const Icon = typeMeta.Icon;
+  const safeOriginalUrl = getSafeExternalUrl(source.original_url);
 
   async function handleOpenPrivateFile() {
     if (!source.storage_path) return;
@@ -155,9 +157,9 @@ export function SourceListItem({
 
           {/* Compact row actions */}
           <div className="mt-2 flex items-center gap-2">
-            {source.original_url ? (
+            {safeOriginalUrl ? (
               <a
-                href={source.original_url}
+                href={safeOriginalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-muted transition hover:text-accent"

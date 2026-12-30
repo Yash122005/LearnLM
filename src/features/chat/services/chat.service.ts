@@ -1,5 +1,6 @@
 import { supabase } from "../../../lib/supabase/client";
 import { extractEdgeFunctionError } from "../../../utils/edgeFunctionError";
+import { getSafeExternalUrl } from "../../../utils/safeUrl";
 import type {
   AskQuestionResponse,
   ChatCitation,
@@ -52,20 +53,7 @@ export function formatCitationDetail(citation: ChatCitation): string {
   return "";
 }
 
-/**
- * Only allows http/https external links to prevent unsafe `javascript:` URLs.
- */
-export function getSafeExternalUrl(url: string | null): string | null {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:"
-      ? parsed.toString()
-      : null;
-  } catch {
-    return null;
-  }
-}
+export { getSafeExternalUrl };
 
 /**
  * Calls the authenticated `chat` Supabase Edge Function.
@@ -114,7 +102,7 @@ export async function askNotebookQuestion(
   // Never silently label an old notebook-only backend response as Web Search or Combined.
   if (mode !== "notebook" && data.mode !== mode) {
     throw new Error(
-      "The deployed chat Edge Function does not support Web Search yet. Set TAVILY_API_KEY and redeploy `chat` to enable it."
+      "Web Search is not available on the deployed chat service yet. Redeploy the latest chat Edge Function with web search enabled and try again."
     );
   }
 

@@ -1,11 +1,21 @@
 // Pure TypeScript helper — converts retrieved chunks into numbered context
 // (`[1]`, `[2]`, ...) and keeps a backend-owned citation lookup array.
 
-import type { CitationReference, RetrievedChunk } from "./types.ts";
+import type {
+  CitationReference,
+  RetrievedChunk,
+  WebCitationReference,
+} from "./types.ts";
+import type { WebSearchResult } from "./web-search.ts";
 
 export interface BuiltRagContext {
   contextText: string;
   citations: CitationReference[];
+}
+
+export interface BuiltWebContext {
+  contextText: string;
+  webCitations: WebCitationReference[];
 }
 
 /**
@@ -86,5 +96,42 @@ export function buildRagContext(chunks: RetrievedChunk[]): BuiltRagContext {
   return {
     contextText: blocks.join("\n\n---\n\n"),
     citations,
+  };
+}
+
+/**
+ * Formats temporary Tavily search results into `[W1]`, `[W2]`, ... blocks
+ * so web sources stay clearly separated from notebook chunks (`[1]`, `[2]`).
+ */
+export function buildWebContext(results: WebSearchResult[]): BuiltWebContext {
+  const webCitations: WebCitationReference[] = [];
+  const blocks: string[] = [];
+
+  results.forEach((result, index) => {
+    const citationNumber = index + 1;
+    const headerParts = [
+      `Web Title: "${result.title}"`,
+      `URL: ${result.url}`,
+    ];
+    if (result.publishedDate) {
+      headerParts.push(`Published: ${result.publishedDate}`);
+    }
+
+    webCitations.push({
+      citationNumber,
+      title: result.title,
+      url: result.url,
+      snippet: result.content,
+      publishedDate: result.publishedDate,
+    });
+
+    blocks.push(
+      `[W${citationNumber}] ${headerParts.join(" | ")}\n${result.content.trim()}`
+    );
+  });
+
+  return {
+    contextText: blocks.join("\n\n---\n\n"),
+    webCitations,
   };
 }

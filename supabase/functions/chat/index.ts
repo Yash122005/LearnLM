@@ -1,20 +1,49 @@
 // Supabase Edge Function: `chat`
-// Thin authenticated API entry point that orchestrates the shared RAG modules:
-//   1. Authenticate caller via JWT (user-scoped client — RLS enforced!)
-//   2. Validate `notebookId` and `question`
-//   3. Verify notebook ownership and ready sources
-//   4. retrieveRelevantChunks -> buildRagContext -> generateRagAnswer
+// Thin authenticated API entry point supporting three chat modes:
+//   - "notebook" (default): existing pgvector RAG pipeline only
+//   - "web":                live Tavily Search API only (no DB writes, no Inngest)
+//   - "combined":           notebook RAG + live Tavily Search in parallel
 //
-// Required secret (`supabase secrets set`): GEMINI_API_KEY
-// Automatically provided by Supabase: SUPABASE_URL, SUPABASE_ANON_KEY
+// Required secrets (`supabase secrets set`):
+//   - GEMINI_API_KEY
+//   - TAVILY_API_KEY (required for "web" and "combined" modes only)
+// Auto-provided by Supabase: SUPABASE_URL, SUPABASE_ANON_KEY
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { z } from "npm:zod@^3.24.2";
 import { corsHeaders, jsonResponse, UUID_REGEX } from "../_shared/cors.ts";
 import { generateRagAnswer } from "../_shared/rag/answer-generator.ts";
-import { buildRagContext } from "../_shared/rag/context-builder.ts";
+import {
+  buildRagContext,
+  buildWebContext,
+} from "../_shared/rag/context-builder.ts";
 import { retrieveRelevantChunks } from "../_shared/rag/semantic-search.ts";
+import type {
+  CitationReference,
+  WebCitationReference,
+} from "../_shared/rag/types.ts";
+import {
+  searchWebWithTavily,
+  WebSearchError,
+} from "../_shared/rag/web-search.ts";
 
 const MAX_QUESTION_LENGTH = 2000;
+
+const ChatRequestSchema = z.object({
+  notebookId: z
+    .string()
+    .trim()
+    .regex(UUID_REGEX, "A valid notebookId UUID is required."),
+  question: z
+    .string()
+    .trim()
+    .min(1, "Please enter a question.")
+    .max(
+      MAX_QUESTION_LENGTH,
+      `Question must be under ${MAX_QUESTION_LENGTH} characters.`
+    ),
+  mode: z.enum(["notebook", "web", "combined"]).default("notebook"),
+});
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -35,6 +64,8 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
     const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+    const tavilyApiKey = Deno.env.get("TAVILY_API_KEY");
+
     if (!supabaseUrl || !supabaseAnonKey || !geminiApiKey) {
       return jsonResponse({ error: "Chat service is not configured yet." }, 503);
     }
@@ -50,7 +81,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Invalid or expired session." }, 401);
     }
 
-    // 2. Parse and validate request body.
+    // 2. Parse and validate request body with Zod.
     let body: unknown;
     try {
       body = await req.json();
@@ -58,32 +89,22 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Invalid JSON request body." }, 400);
     }
 
-    const notebookId =
-      typeof body === "object" &&
-      body !== null &&
-      "notebookId" in body &&
-      typeof (body as { notebookId: unknown }).notebookId === "string"
-        ? (body as { notebookId: string }).notebookId.trim()
-        : "";
-
-    const question =
-      typeof body === "object" &&
-      body !== null &&
-      "question" in body &&
-      typeof (body as { question: unknown }).question === "string"
-        ? (body as { question: string }).question.trim()
-        : "";
-
-    if (!UUID_REGEX.test(notebookId)) {
-      return jsonResponse({ error: "A valid notebookId UUID is required." }, 400);
-    }
-    if (!question) {
-      return jsonResponse({ error: "Please enter a question." }, 400);
-    }
-    if (question.length > MAX_QUESTION_LENGTH) {
+    const parsed = ChatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
       return jsonResponse(
-        { error: `Question must be under ${MAX_QUESTION_LENGTH} characters.` },
+        { error: firstIssue?.message ?? "Invalid chat request." },
         400
+      );
+    }
+
+    const { notebookId, question, mode } = parsed.data;
+
+    // Only require Tavily when a mode actually performs live web search.
+    if ((mode === "web" || mode === "combined") && !tavilyApiKey) {
+      return jsonResponse(
+        { error: "Web search is not configured yet (missing TAVILY_API_KEY)." },
+        503
       );
     }
 
@@ -101,48 +122,95 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Notebook not found." }, 404);
     }
 
-    // 4. Require at least one `ready` source before calling Gemini.
-    const { count: readyCount, error: sourcesError } = await supabase
-      .from("sources")
-      .select("id", { count: "exact", head: true })
-      .eq("notebook_id", notebookId)
-      .eq("status", "ready");
+    // 4. Retrieve contexts based on selected chat mode.
+    let notebookContextText = "";
+    let notebookCitations: CitationReference[] = [];
+    let webContextText = "";
+    let webCitations: WebCitationReference[] = [];
 
-    if (sourcesError) {
-      return jsonResponse({ error: "Unable to check notebook sources." }, 500);
+    const needsNotebook = mode === "notebook" || mode === "combined";
+    const needsWeb = mode === "web" || mode === "combined";
+
+    let hasReadySources = false;
+    if (needsNotebook) {
+      const { count: readyCount, error: sourcesError } = await supabase
+        .from("sources")
+        .select("id", { count: "exact", head: true })
+        .eq("notebook_id", notebookId)
+        .eq("status", "ready");
+
+      if (sourcesError) {
+        return jsonResponse({ error: "Unable to check notebook sources." }, 500);
+      }
+
+      hasReadySources = Boolean(readyCount && readyCount > 0);
+      if (mode === "notebook" && !hasReadySources) {
+        return jsonResponse(
+          {
+            error:
+              "This notebook does not have any ready sources yet. Wait for a source to finish processing before chatting, or switch to Web Search mode.",
+          },
+          409
+        );
+      }
     }
-    if (!readyCount || readyCount === 0) {
-      return jsonResponse(
-        {
-          error:
-            "This notebook does not have any ready sources yet. Wait for a source to finish processing before chatting.",
-        },
-        409
+
+    const tasks: Promise<void>[] = [];
+
+    if (needsNotebook && hasReadySources) {
+      tasks.push(
+        (async () => {
+          const chunks = await retrieveRelevantChunks({
+            question,
+            notebookId,
+            supabase,
+            apiKey: geminiApiKey,
+          });
+          const built = buildRagContext(chunks);
+          notebookContextText = built.contextText;
+          notebookCitations = built.citations;
+        })()
       );
     }
 
-    // 5. Run the 3-step RAG pipeline using the shared modules.
-    const chunks = await retrieveRelevantChunks({
-      question,
-      notebookId,
-      supabase,
-      apiKey: geminiApiKey,
-    });
+    if (needsWeb && tavilyApiKey) {
+      tasks.push(
+        (async () => {
+          const results = await searchWebWithTavily({
+            query: question,
+            apiKey: tavilyApiKey,
+          });
+          const built = buildWebContext(results);
+          webContextText = built.contextText;
+          webCitations = built.webCitations;
+        })()
+      );
+    }
 
-    const { contextText, citations } = buildRagContext(chunks);
+    await Promise.all(tasks);
 
+    // 5. Generate answer with the shared Gemini answer generator.
     const result = await generateRagAnswer({
       question,
-      contextText,
-      citations,
+      mode,
+      contextText: notebookContextText,
+      citations: notebookCitations,
+      webContextText,
+      webCitations,
       apiKey: geminiApiKey,
     });
 
     return jsonResponse({
       answer: result.answer,
       citations: result.citations,
+      webCitations: result.webCitations,
+      mode,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof WebSearchError) {
+      return jsonResponse({ error: error.message }, error.status);
+    }
+
     return jsonResponse(
       { error: "Something went wrong while answering your question." },
       500

@@ -1,6 +1,7 @@
 // Shared types for the LearnLM RAG query pipeline.
 
 export type SourceType = "pdf" | "text" | "vtt" | "youtube" | "web";
+export type ChatMode = "notebook" | "web" | "combined";
 
 /**
  * One matching chunk returned by the `match_source_chunks` RPC.
@@ -36,4 +37,16 @@ export interface CitationReference {
   startSeconds: number | null;
   endSeconds: number | null;
   similarity: number;
+}
+
+/**
+ * Backend-owned mapping between a web citation marker (`[W1]`, `[W2]`, ...)
+ * and a temporary Tavily Search result.
+ */
+export interface WebCitationReference {
+  citationNumber: number;
+  title: string;
+  url: string;
+  snippet: string;
+  publishedDate: string | null;
 }

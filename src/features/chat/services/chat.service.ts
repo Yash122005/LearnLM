@@ -3,6 +3,7 @@ import { extractEdgeFunctionError } from "../../../utils/edgeFunctionError";
 import type {
   AskQuestionResponse,
   ChatCitation,
+  ChatMode,
 } from "../types/chat.types";
 
 const MAX_QUESTION_LENGTH = 2000;
@@ -72,7 +73,8 @@ export function getSafeExternalUrl(url: string | null): string | null {
  */
 export async function askNotebookQuestion(
   notebookId: string,
-  question: string
+  question: string,
+  mode: ChatMode = "notebook"
 ): Promise<AskQuestionResponse> {
   const trimmed = question.trim();
 
@@ -92,6 +94,7 @@ export async function askNotebookQuestion(
       body: {
         notebookId,
         question: trimmed,
+        mode,
       },
     }
   );
@@ -108,8 +111,17 @@ export async function askNotebookQuestion(
     throw new Error("Received an unexpected response from the chat service.");
   }
 
+  // Never silently label an old notebook-only backend response as Web Search or Combined.
+  if (mode !== "notebook" && data.mode !== mode) {
+    throw new Error(
+      "The deployed chat Edge Function does not support Web Search yet. Set TAVILY_API_KEY and redeploy `chat` to enable it."
+    );
+  }
+
   return {
     answer: data.answer,
     citations: Array.isArray(data.citations) ? data.citations : [],
+    webCitations: Array.isArray(data.webCitations) ? data.webCitations : [],
+    mode: data.mode ?? "notebook",
   };
 }

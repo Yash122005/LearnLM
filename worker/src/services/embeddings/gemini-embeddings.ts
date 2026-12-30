@@ -10,6 +10,9 @@ export const EXPECTED_EMBEDDING_DIMENSIONS = 768;
 const BATCH_SIZE = 50;
 const MAX_RETRIES = 3;
 const BASE_RETRY_DELAY_MS = 1000;
+const DEFAULT_RATE_LIMIT_DELAY_MS = 60_000;
+const RATE_LIMIT_BUFFER_MS = 2_000;
+const MAX_INLINE_RATE_LIMIT_WAIT_MS = 75_000;
 
 let genAiClient: GoogleGenAI | null = null;
 
@@ -43,15 +46,43 @@ function normalizeVector(vector: number[]): number[] {
   return vector.map((value) => value / norm);
 }
 
+function isRateLimitError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  return (
+    message.includes("429") ||
+    message.includes("resource_exhausted") ||
+    message.includes("rate limit") ||
+    message.includes("quota")
+  );
+}
+
+/**
+ * Extracts Gemini's suggested retry delay (e.g. `"retryDelay":"53s"` or
+ * `"Please retry in 53.7s."`) so we wait out the per-minute free-tier window.
+ */
+function parseRetryDelayMs(error: unknown): number | null {
+  if (!(error instanceof Error)) return null;
+
+  const jsonMatch = error.message.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+  if (jsonMatch) {
+    return Math.ceil(Number(jsonMatch[1]) * 1000);
+  }
+
+  const textMatch = error.message.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
+  if (textMatch) {
+    return Math.ceil(Number(textMatch[1]) * 1000);
+  }
+
+  return null;
+}
+
 /**
  * Checks whether a Gemini API error is likely transient (rate limit / 5xx).
  */
 function isTransientError(error: unknown): boolean {
   const message = error instanceof Error ? error.message.toLowerCase() : "";
   return (
-    message.includes("429") ||
-    message.includes("rate limit") ||
-    message.includes("quota") ||
+    isRateLimitError(error) ||
     message.includes("503") ||
     message.includes("500") ||
     message.includes("unavailable") ||
@@ -110,19 +141,33 @@ async function embedBatch(batch: string[]): Promise<number[][]> {
         throw error;
       }
 
+      const rateLimited = isRateLimitError(error);
       const canRetry = attempt < MAX_RETRIES && isTransientError(error);
       if (!canRetry) {
         throw new IngestionError(
-          "Failed to generate embeddings for this source right now.",
+          rateLimited
+            ? "Embedding quota exceeded (Gemini Free Tier: 100 requests/min). Please retry in a minute."
+            : "Failed to generate embeddings for this source right now.",
           {
-            retryable: isTransientError(error),
+            retryable: !rateLimited && isTransientError(error),
             cause: error,
           }
         );
       }
 
-      const backoffMs = BASE_RETRY_DELAY_MS * 2 ** (attempt - 1);
-      await sleep(backoffMs);
+      if (rateLimited) {
+        const parsedDelay = parseRetryDelayMs(error) ?? DEFAULT_RATE_LIMIT_DELAY_MS;
+        if (parsedDelay > MAX_INLINE_RATE_LIMIT_WAIT_MS) {
+          throw new IngestionError(
+            "Embedding quota is temporarily exhausted. Please try again later.",
+            { retryable: false, cause: error }
+          );
+        }
+        await sleep(parsedDelay + RATE_LIMIT_BUFFER_MS);
+      } else {
+        const backoffMs = BASE_RETRY_DELAY_MS * 2 ** (attempt - 1);
+        await sleep(backoffMs);
+      }
     }
   }
 

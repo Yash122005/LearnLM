@@ -10,6 +10,14 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Modal } from "../../../components/ui/Modal";
 import { ChatPanel } from "../../chat/components/ChatPanel";
+import { FlashcardSettingsForm } from "../../flashcards/components/FlashcardSettingsForm";
+import { FlashcardViewer } from "../../flashcards/components/FlashcardViewer";
+import {
+  useGenerateFlashcards,
+  useLoadFlashcardDeck,
+} from "../../flashcards/hooks/useFlashcards";
+import type { FlashcardSettingsFormValues } from "../../flashcards/schemas/flashcard.schema";
+import type { FlashcardDeckSession } from "../../flashcards/types/flashcard.types";
 import { QuizRunner } from "../../quizzes/components/QuizRunner";
 import { QuizSettingsForm } from "../../quizzes/components/QuizSettingsForm";
 import { useGenerateQuiz, useLoadQuiz } from "../../quizzes/hooks/useQuizzes";
@@ -55,6 +63,8 @@ export default function NotebookPage() {
   const deleteNotebookMutation = useDeleteNotebook();
   const generateQuizMutation = useGenerateQuiz(notebookId ?? "");
   const loadQuizMutation = useLoadQuiz();
+  const generateFlashcardsMutation = useGenerateFlashcards(notebookId ?? "");
+  const loadDeckMutation = useLoadFlashcardDeck();
 
   const readySourceCount = sources.filter(
     (source) => source.status === "ready"
@@ -80,6 +90,15 @@ export default function NotebookPage() {
   const [openQuizError, setOpenQuizError] = useState<string | null>(null);
   const [loadingQuizId, setLoadingQuizId] = useState<string | null>(null);
   const [activeQuiz, setActiveQuiz] = useState<GeneratedQuizSession | null>(
+    null
+  );
+
+  // Day 6 Stage 6: Flashcard generation modal + active deck viewer in the center panel.
+  const [isDeckModalOpen, setIsDeckModalOpen] = useState(false);
+  const [deckError, setDeckError] = useState<string | null>(null);
+  const [openDeckError, setOpenDeckError] = useState<string | null>(null);
+  const [loadingDeckId, setLoadingDeckId] = useState<string | null>(null);
+  const [activeDeck, setActiveDeck] = useState<FlashcardDeckSession | null>(
     null
   );
 
@@ -137,6 +156,7 @@ export default function NotebookPage() {
         questionType: values.questionType,
         topic: values.topic || undefined,
       });
+      setActiveDeck(null);
       setActiveQuiz(session);
       setIsQuizModalOpen(false);
       setMobileTab("chat");
@@ -155,6 +175,7 @@ export default function NotebookPage() {
 
     try {
       const session = await loadQuizMutation.mutateAsync(quizId);
+      setActiveDeck(null);
       setActiveQuiz(session);
       setMobileTab("chat");
     } catch (mutationError) {
@@ -165,6 +186,52 @@ export default function NotebookPage() {
       );
     } finally {
       setLoadingQuizId(null);
+    }
+  }
+
+  async function handleGenerateFlashcardsSubmit(
+    values: FlashcardSettingsFormValues
+  ) {
+    if (!notebook) return;
+    setDeckError(null);
+    setOpenDeckError(null);
+
+    try {
+      const session = await generateFlashcardsMutation.mutateAsync({
+        cardCount: values.cardCount,
+        difficulty: values.difficulty,
+        topic: values.topic || undefined,
+      });
+      setActiveQuiz(null);
+      setActiveDeck(session);
+      setIsDeckModalOpen(false);
+      setMobileTab("chat");
+    } catch (mutationError) {
+      setDeckError(
+        mutationError instanceof Error
+          ? mutationError.message
+          : "Unable to generate flashcards right now. Please try again."
+      );
+    }
+  }
+
+  async function handleOpenSavedDeck(setId: string) {
+    setOpenDeckError(null);
+    setLoadingDeckId(setId);
+
+    try {
+      const session = await loadDeckMutation.mutateAsync(setId);
+      setActiveQuiz(null);
+      setActiveDeck(session);
+      setMobileTab("chat");
+    } catch (mutationError) {
+      setOpenDeckError(
+        mutationError instanceof Error
+          ? mutationError.message
+          : "Unable to open this flashcard deck right now."
+      );
+    } finally {
+      setLoadingDeckId(null);
     }
   }
 
@@ -258,7 +325,11 @@ export default function NotebookPage() {
         {(
           [
             { id: "sources", label: `Sources (${sources.length})`, Icon: FileText },
-            { id: "chat", label: activeQuiz ? "Quiz" : "Chat", Icon: MessageSquare },
+            {
+              id: "chat",
+              label: activeQuiz ? "Quiz" : activeDeck ? "Cards" : "Chat",
+              Icon: MessageSquare,
+            },
             { id: "study", label: "Study", Icon: Sparkles },
           ] as const
         ).map(({ id, label, Icon }) => {
@@ -298,13 +369,13 @@ export default function NotebookPage() {
           </div>
         </aside>
 
-        {/* Center Panel: AI Chat or Active Quiz Runner (keeps ChatPanel mounted to preserve messages) */}
+        {/* Center Panel: AI Chat, Active Quiz, or Active Flashcards (keeps ChatPanel mounted) */}
         <main
           className={`min-h-0 min-w-0 flex-1 ${
             mobileTab === "chat" ? "block" : "hidden"
           } lg:block`}
         >
-          <div className={activeQuiz ? "hidden" : "h-full"}>
+          <div className={activeQuiz || activeDeck ? "hidden" : "h-full"}>
             <ChatPanel notebookId={notebook.id} />
           </div>
           {activeQuiz && (
@@ -312,6 +383,13 @@ export default function NotebookPage() {
               key={activeQuiz.quiz.id}
               session={activeQuiz}
               onExit={() => setActiveQuiz(null)}
+            />
+          )}
+          {activeDeck && (
+            <FlashcardViewer
+              key={activeDeck.deck.id}
+              session={activeDeck}
+              onExit={() => setActiveDeck(null)}
             />
           )}
         </main>
@@ -333,6 +411,9 @@ export default function NotebookPage() {
               activeQuizId={activeQuiz?.quiz.id ?? null}
               loadingQuizId={loadingQuizId}
               openQuizError={openQuizError}
+              activeDeckId={activeDeck?.deck.id ?? null}
+              loadingDeckId={loadingDeckId}
+              openDeckError={openDeckError}
               onOpenGenerateQuiz={() => {
                 setQuizError(null);
                 setIsQuizModalOpen(true);
@@ -341,6 +422,16 @@ export default function NotebookPage() {
               onQuizDeleted={(deletedId) => {
                 if (activeQuiz?.quiz.id === deletedId) {
                   setActiveQuiz(null);
+                }
+              }}
+              onOpenGenerateFlashcards={() => {
+                setDeckError(null);
+                setIsDeckModalOpen(true);
+              }}
+              onOpenSavedDeck={handleOpenSavedDeck}
+              onDeckDeleted={(deletedId) => {
+                if (activeDeck?.deck.id === deletedId) {
+                  setActiveDeck(null);
                 }
               }}
             />
@@ -365,6 +456,26 @@ export default function NotebookPage() {
           readySourceCount={readySourceCount}
           onSubmit={handleGenerateQuizSubmit}
           onCancel={() => setIsQuizModalOpen(false)}
+        />
+      </Modal>
+
+      {/* Generate flashcards modal */}
+      <Modal
+        open={isDeckModalOpen}
+        title="Generate Flashcards"
+        description="Build a concise study deck from this notebook's ready sources."
+        onClose={() => {
+          if (!generateFlashcardsMutation.isPending) {
+            setIsDeckModalOpen(false);
+          }
+        }}
+      >
+        <FlashcardSettingsForm
+          isSubmitting={generateFlashcardsMutation.isPending}
+          serverError={deckError}
+          readySourceCount={readySourceCount}
+          onSubmit={handleGenerateFlashcardsSubmit}
+          onCancel={() => setIsDeckModalOpen(false)}
         />
       </Modal>
 

@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { getSourceSignedUrl } from "../services/source.service";
+import { formatShortDate } from "../../../utils/formatDate";
 import type { Source, SourceStatus, SourceType } from "../types/source.types";
 
 interface SourceListItemProps {
@@ -51,15 +52,6 @@ const STATUS_META: Record<SourceStatus, { label: string; className: string }> = 
     className: "border border-error/30 bg-error/15 text-error",
   },
 };
-
-function formatShortDate(isoDate: string): string {
-  const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-}
 
 /**
  * Compact source row designed for the left Sources sidebar panel.

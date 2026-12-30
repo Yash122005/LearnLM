@@ -10,6 +10,7 @@
 // Auto-provided by Supabase: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { authenticateWithServiceEnv } from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse, UUID_REGEX } from "../_shared/cors.ts";
 
 Deno.serve(async (req: Request) => {
@@ -22,32 +23,14 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    // 1. Validate server config and caller JWT.
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      return jsonResponse({ error: "Authentication required." }, 401);
-    }
+    // 1. Validate server config and caller JWT via shared helper.
+    const auth = await authenticateWithServiceEnv(
+      req,
+      "Quiz service is not configured yet."
+    );
+    if (!auth.ok) return auth.response;
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-
-    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
-      return jsonResponse(
-        { error: "Quiz service is not configured yet." },
-        503
-      );
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-      auth: { persistSession: false },
-    });
-
-    const { data: userData, error: userError } = await supabase.auth.getUser();
-    if (userError || !userData.user) {
-      return jsonResponse({ error: "Invalid or expired session." }, 401);
-    }
+    const { supabase, supabaseUrl, serviceRoleKey } = auth.ctx;
 
     // 2. Parse and validate `quizId`.
     let body: unknown;
@@ -84,7 +67,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // 4. Select ONLY answer-free columns with `service_role`.
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false },
     });
 

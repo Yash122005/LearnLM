@@ -20,6 +20,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { GoogleGenAI } from "npm:@google/genai@^1.0.0";
 import { z } from "npm:zod@^3.24.2";
+import { authenticateWithServiceEnv } from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse, UUID_REGEX } from "../_shared/cors.ts";
 import { GEMINI_CHAT_MODEL } from "../_shared/rag/answer-generator.ts";
 import { buildRagContext } from "../_shared/rag/context-builder.ts";
@@ -212,8 +213,9 @@ async function generateQuizWithGemini(params: {
   ]
 }`;
 
-  const topicInstruction = input.topic
-    ? `Focus the questions on the topic inside <user_topic>: <user_topic>${input.topic}</user_topic>`
+  const safeTopic = input.topic?.replace(/[<>]/g, "");
+  const topicInstruction = safeTopic
+    ? `Focus the questions on the topic inside <user_topic>: <user_topic>${safeTopic}</user_topic>`
     : `Cover key concepts evenly across the provided notebook sources.`;
 
   const prompt = `<source_context>
@@ -272,39 +274,21 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    // 1. Validate server configuration and caller JWT.
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      return jsonResponse({ error: "Authentication required." }, 401);
-    }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    // 1. Validate server configuration and caller JWT via shared helper.
     const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
-
-    if (
-      !supabaseUrl ||
-      !supabaseAnonKey ||
-      !supabaseServiceRoleKey ||
-      !geminiApiKey
-    ) {
+    const auth = await authenticateWithServiceEnv(
+      req,
+      "Quiz generation service is not configured yet."
+    );
+    if (!auth.ok) return auth.response;
+    if (!geminiApiKey) {
       return jsonResponse(
         { error: "Quiz generation service is not configured yet." },
         503
       );
     }
 
-    // User-scoped client: PostgreSQL RLS enforces ownership on reads.
-    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-      auth: { persistSession: false },
-    });
-
-    const { data: userData, error: userError } = await supabase.auth.getUser();
-    if (userError || !userData.user) {
-      return jsonResponse({ error: "Invalid or expired session." }, 401);
-    }
+    const { supabase, user, supabaseUrl, serviceRoleKey } = auth.ctx;
 
     // 2. Parse and validate request body with Zod.
     let body: unknown;
@@ -404,7 +388,7 @@ Deno.serve(async (req: Request) => {
     // 8. Save quiz set + questions using `service_role` ONLY after auth &
     //    notebook ownership have been verified above. `user_id` always comes
     //    from the verified session token, never from the request body.
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false },
     });
 
@@ -412,7 +396,7 @@ Deno.serve(async (req: Request) => {
       .from("quiz_sets")
       .insert({
         notebook_id: notebook.id,
-        user_id: userData.user.id,
+        user_id: user.id,
         title: generatedQuiz.title,
         difficulty: input.difficulty,
         question_type: input.questionType,

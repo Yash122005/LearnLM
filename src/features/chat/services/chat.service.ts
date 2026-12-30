@@ -1,4 +1,5 @@
 import { supabase } from "../../../lib/supabase/client";
+import { extractEdgeFunctionError } from "../../../utils/edgeFunctionError";
 import type {
   AskQuestionResponse,
   ChatCitation,
@@ -96,9 +97,11 @@ export async function askNotebookQuestion(
   );
 
   if (error) {
-    throw new Error(
+    const message = await extractEdgeFunctionError(
+      error,
       "Unable to get an answer right now. Make sure the chat Edge Function is deployed and try again."
     );
+    throw new Error(message);
   }
 
   if (!data || typeof data.answer !== "string") {

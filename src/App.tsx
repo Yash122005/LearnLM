@@ -3,6 +3,7 @@ import ProtectedRoute from "./features/auth/components/ProtectedRoute";
 import { useAuth } from "./features/auth/AuthContext";
 import LoginPage from "./features/auth/pages/LoginPage";
 import SignupPage from "./features/auth/pages/SignupPage";
+import LandingPage from "./features/landing/pages/LandingPage";
 import DashboardPage from "./features/notebooks/pages/DashboardPage";
 import NotebookPage from "./features/notebooks/pages/NotebookPage";
 
@@ -22,7 +23,11 @@ function AppRoutes() {
 
   return (
     <Routes>
-      {/* Public auth routes */}
+      {/* Public landing & auth routes */}
+      <Route
+        path="/"
+        element={user ? <Navigate to="/dashboard" replace /> : <LandingPage />}
+      />
       <Route
         path="/login"
         element={user ? <Navigate to="/dashboard" replace /> : <LoginPage />}
@@ -39,7 +44,10 @@ function AppRoutes() {
       </Route>
 
       {/* Fallback route */}
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      <Route
+        path="*"
+        element={<Navigate to={user ? "/dashboard" : "/"} replace />}
+      />
     </Routes>
   );
 }

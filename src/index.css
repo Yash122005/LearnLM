@@ -145,3 +145,27 @@ select option:hover {
   outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
 }
+
+/* Smooth infinite marquee for landing page example answer cards */
+@keyframes learnlm-marquee-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.learnlm-marquee {
+  animation: learnlm-marquee-scroll 42s linear infinite;
+}
+
+.learnlm-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .learnlm-marquee {
+    animation: none;
+  }
+}

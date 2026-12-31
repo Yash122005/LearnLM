@@ -8,6 +8,7 @@ An AI-powered personal learning workspace inspired by NotebookLM. Upload documen
 
 ## Key Features
 
+- **Animated Public Landing Page (`/`):** Scroll-morphing glass pill navbar, inline-icon hero mockup with SVG score animation, arched marquee, 2×2 bento features, auto-advancing 3-step showcase, interactive 4-layer architecture stack, security spotlight, and 9 grouped FAQs (`framer-motion`).
 - **Authentication & Protected Routes:** Email/password signup and login with Zod validation, email confirmation handling, session verification, and query-cache clearing on logout.
 - **Notebook Management:** Full CRUD dashboard with loading skeletons, empty states, error-with-retry, and a 3-panel NotebookLM-inspired workspace (`Sources | Chat / Quiz / Flashcards | Study Tools`) plus responsive mobile tabs.
 - **Source Management & Private Storage:** Upload PDF, TXT, and VTT files (up to 10 MB) to private Supabase Storage (`learnlm-sources`) with 60-second signed preview URLs, or add YouTube and webpage links.
@@ -26,11 +27,11 @@ An AI-powered personal learning workspace inspired by NotebookLM. Upload documen
 
 | Layer | Technologies |
 | --- | --- |
-| Frontend | React 19, Vite 8, TypeScript 6, Tailwind CSS v4, React Router v7, TanStack Query v5, React Hook Form v7, Zod v4, Lucide Icons |
+| Frontend | React 19, Vite 8, TypeScript 6, Tailwind CSS v4, `framer-motion`, React Router v7, TanStack Query v5, React Hook Form v7, Zod v4, Lucide Icons |
 | Backend / BaaS | Supabase Auth, PostgreSQL, `pgvector` (HNSW cosine index), Private Storage, Deno Edge Functions |
 | Background Jobs | Inngest v3 + standalone Node.js/TypeScript worker (`node:http`, no Express) |
 | AI & Extraction | Gemini API (`gemini-3.5-flash-lite` & `gemini-embedding-001`), LangChain `@langchain/textsplitters`, Tavily Extract & Search APIs, `unpdf`, `youtube-transcript` |
-| Deployment | Vercel (frontend SPA), Supabase (DB, Auth, Storage, Edge Functions), Railway or Render (worker), Inngest Cloud |
+| Deployment | Vercel (`learn-lm.vercel.app`), Supabase (DB, Auth, Storage, Edge Functions), Render (`learnlm.onrender.com` worker), Inngest Cloud |
 
 ---
 
@@ -202,7 +203,7 @@ learnlm/
 - **Study Guide** in the Study Tools panel is marked *Coming soon*.
 - Live Web Search results are temporary and cannot yet be saved as permanent notebook sources.
 - `worker/package.json` does not define a `test` npm script yet (run `node --test dist/tests/pipeline.test.js` after `npm run build`).
-- Single Vite JS bundle is ~`775 kB` (route-level code splitting is optional future polish).
+- Single Vite JS bundle is ~`990 kB` after adding `framer-motion` (route-level code splitting is optional future polish).
 
 ---
 

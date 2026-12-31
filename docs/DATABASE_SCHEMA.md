@@ -1,6 +1,6 @@
 # LearnLM Database & Storage Schema
 
-> **Security note:** This file contains **zero credentials, API keys, or `.env` values**. All definitions come directly from the SQL files in [supabase/migrations/](../supabase/migrations).
+> **Security note:** This file contains **zero credentials, API keys, or `.env` values**. Every table, column, constraint, index, RPC, and policy matches [supabase/migrations/](../supabase/migrations).
 
 Back to: [ARCHITECTURE.md](./ARCHITECTURE.md) · [AI_PIPELINE.md](./AI_PIPELINE.md) · [PROJECT_PROGRESS.md](./PROJECT_PROGRESS.md)
 
@@ -10,13 +10,15 @@ Back to: [ARCHITECTURE.md](./ARCHITECTURE.md) · [AI_PIPELINE.md](./AI_PIPELINE.
 
 | Migration File | Status | What It Does |
 | --- | --- | --- |
-| [001_initial_schema.sql](../supabase/migrations/001_initial_schema.sql) | Applied (tracked) | Enables `pgcrypto`; creates `profiles`, `notebooks`, `sources`, and base indexes. |
-| [002_rls_policies.sql](../supabase/migrations/002_rls_policies.sql) | Applied (tracked) | Enables RLS and creates owner-scoped policies on `profiles`, `notebooks`, `sources`. |
-| [003_signup_profile_trigger.sql](../supabase/migrations/003_signup_profile_trigger.sql) | Applied (tracked) | Creates `public.handle_new_user()` trigger to auto-create a profile after signup. |
-| [004_storage_rls_policies.sql](../supabase/migrations/004_storage_rls_policies.sql) | Applied (tracked) | Creates `INSERT`, `SELECT`, `DELETE` RLS policies for private bucket `learnlm-sources`. |
-| [005_restrict_source_updates.sql](../supabase/migrations/005_restrict_source_updates.sql) | **Pending manual apply** | Removes unrestricted client `UPDATE` on `sources` and tightens `INSERT` checks. |
-| [006_source_chunks_pgvector.sql](../supabase/migrations/006_source_chunks_pgvector.sql) | Applied (tracked) | Enables `vector` (`extensions` schema), creates `source_chunks`, HNSW index, RLS, and read policy. |
-| [007_source_processing_metadata.sql](../supabase/migrations/007_source_processing_metadata.sql) | **Pending manual apply** | Adds `source_url` / `title` to `source_chunks`, revokes client writes, adds `replace_source_chunks()` RPC. |
+| [001_initial_schema.sql](../supabase/migrations/001_initial_schema.sql) | Applied | Enables `pgcrypto`; creates `profiles`, `notebooks`, `sources`, and base indexes. |
+| [002_rls_policies.sql](../supabase/migrations/002_rls_policies.sql) | Applied | Enables RLS and creates owner-scoped policies on `profiles`, `notebooks`, `sources`. |
+| [003_signup_profile_trigger.sql](../supabase/migrations/003_signup_profile_trigger.sql) | Applied | Creates `public.handle_new_user()` trigger to auto-create a profile row on signup. |
+| [004_storage_rls_policies.sql](../supabase/migrations/004_storage_rls_policies.sql) | Applied | Creates `INSERT`, `SELECT`, `DELETE` RLS policies for private bucket `learnlm-sources`. |
+| [005_restrict_source_updates.sql](../supabase/migrations/005_restrict_source_updates.sql) | **Confirm remote apply** | Drops unrestricted client `UPDATE` on `sources` and tightens `INSERT` checks (`status = 'queued'`, valid path/URL). |
+| [006_source_chunks_pgvector.sql](../supabase/migrations/006_source_chunks_pgvector.sql) | Applied | Enables `vector` (`extensions` schema), creates `source_chunks`, HNSW cosine index, RLS, and read policy. |
+| [007_source_processing_metadata.sql](../supabase/migrations/007_source_processing_metadata.sql) | **Confirm remote apply** | Adds `source_url` / `title` to `source_chunks`, revokes client writes, adds `service_role`-only `replace_source_chunks()` RPC. |
+| [008_match_source_chunks.sql](../supabase/migrations/008_match_source_chunks.sql) | Applied *(live verified via `chat`)* | Creates `SECURITY INVOKER` vector search RPC `match_source_chunks` (clamped `1..20`, `ready` sources only, omits `embedding`). |
+| [009_quizzes_and_flashcards.sql](../supabase/migrations/009_quizzes_and_flashcards.sql) | Applied *(live verified via Saved Quizzes)* | Creates `quiz_sets`, `quiz_questions`, `flashcard_sets`, `flashcards`, indexes, `REVOKE` rules, and RLS policies. |
 
 ---
 
@@ -24,18 +26,20 @@ Back to: [ARCHITECTURE.md](./ARCHITECTURE.md) · [AI_PIPELINE.md](./AI_PIPELINE.
 
 ```mermaid
 erDiagram
-    AUTH_USERS ||--|| PROFILES : "id references id (ON DELETE CASCADE)"
-    AUTH_USERS ||--o{ NOTEBOOKS : "user_id references id (ON DELETE CASCADE)"
-    NOTEBOOKS ||--o{ SOURCES : "notebook_id references id (ON DELETE CASCADE)"
-    NOTEBOOKS ||--o{ SOURCE_CHUNKS : "notebook_id references id (ON DELETE CASCADE)"
-    SOURCES ||--o{ SOURCE_CHUNKS : "source_id references id (ON DELETE CASCADE)"
-
-    AUTH_USERS {
-        uuid id PK "Managed by Supabase Auth"
-    }
+    AUTH_USERS ||--|| PROFILES : "1-to-1 (trigger)"
+    AUTH_USERS ||--o{ NOTEBOOKS : "owns"
+    AUTH_USERS ||--o{ QUIZ_SETS : "owns"
+    AUTH_USERS ||--o{ FLASHCARD_SETS : "owns"
+    NOTEBOOKS ||--o{ SOURCES : "contains"
+    NOTEBOOKS ||--o{ SOURCE_CHUNKS : "scopes"
+    NOTEBOOKS ||--o{ QUIZ_SETS : "contains"
+    NOTEBOOKS ||--o{ FLASHCARD_SETS : "contains"
+    SOURCES ||--o{ SOURCE_CHUNKS : "split into"
+    QUIZ_SETS ||--o{ QUIZ_QUESTIONS : "has (answer key hidden)"
+    FLASHCARD_SETS ||--o{ FLASHCARDS : "has"
 
     PROFILES {
-        uuid id PK, FK "auth.users(id)"
+        uuid id PK, FK
         text full_name
         text avatar_url
         timestamptz created_at
@@ -44,16 +48,16 @@ erDiagram
 
     NOTEBOOKS {
         uuid id PK
-        uuid user_id FK "auth.users(id)"
-        text title "1..120 chars trimmed"
-        text description "<= 500 chars"
+        uuid user_id FK
+        text title "1..120 trimmed"
+        text description "<= 500"
         timestamptz created_at
         timestamptz updated_at
     }
 
     SOURCES {
         uuid id PK
-        uuid notebook_id FK "public.notebooks(id)"
+        uuid notebook_id FK
         text title
         text source_type "pdf|text|vtt|youtube|web"
         text original_url
@@ -66,125 +70,117 @@ erDiagram
 
     SOURCE_CHUNKS {
         uuid id PK
-        uuid source_id FK "public.sources(id)"
-        uuid notebook_id FK "public.notebooks(id)"
+        uuid source_id FK
+        uuid notebook_id FK
         integer chunk_index "UNIQUE(source_id, chunk_index)"
         text content
         vector_768 embedding "extensions.vector(768)"
-        integer page_number "PDF only"
-        numeric start_seconds "VTT / YouTube"
-        numeric end_seconds "VTT / YouTube"
+        integer page_number
+        numeric start_seconds
+        numeric end_seconds
         text source_url "Migration 007"
         text title "Migration 007"
         timestamptz created_at
+    }
+
+    QUIZ_SETS {
+        uuid id PK
+        uuid notebook_id FK
+        uuid user_id FK
+        text title "1..160 trimmed"
+        text difficulty "easy|medium|hard"
+        text question_type "mcq|true_false"
+        timestamptz created_at
+    }
+
+    QUIZ_QUESTIONS {
+        uuid id PK
+        uuid quiz_id FK
+        text question
+        jsonb options
+        text correct_answer "BACKEND ONLY"
+        text explanation "BACKEND ONLY"
+        text difficulty "easy|medium|hard"
+        integer question_order "UNIQUE(quiz_id, question_order)"
+    }
+
+    FLASHCARD_SETS {
+        uuid id PK
+        uuid notebook_id FK
+        uuid user_id FK
+        text title "1..160 trimmed"
+        timestamptz created_at
+    }
+
+    FLASHCARDS {
+        uuid id PK
+        uuid set_id FK
+        text front
+        text back
+        text difficulty "easy|medium|hard"
+        integer card_order "UNIQUE(set_id, card_order)"
     }
 ```
 
 ---
 
-## 3. Tables & Important Columns
+## 3. Tables Summary
 
-### `public.profiles` — [001_initial_schema.sql](../supabase/migrations/001_initial_schema.sql)
-Stores public profile info for each Supabase Auth user. Automatically populated on signup by [003_signup_profile_trigger.sql](../supabase/migrations/003_signup_profile_trigger.sql).
+All foreign keys use `ON DELETE CASCADE` so deleting a user, notebook, source, quiz set, or flashcard set cleans up child records automatically.
 
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | `uuid` PK | References `auth.users(id) ON DELETE CASCADE` |
-| `full_name` | `text` | Populated from `raw_user_meta_data ->> 'full_name'` |
-| `avatar_url` | `text` | Optional avatar URL |
-| `created_at` / `updated_at` | `timestamptz` | Default `now()` (no auto-update trigger yet) |
+### Core Tables (`001`–`003`)
+- **`public.profiles`:** `id` (PK/FK `auth.users`), `full_name`, `avatar_url`, `created_at`, `updated_at`. Populated by `public.handle_new_user()` trigger on signup.
+- **`public.notebooks`:** `id` (PK), `user_id` (FK `auth.users`), `title` (`1..120` trimmed), `description` (`<= 500`), `created_at`, `updated_at`.
+- **`public.sources`:** `id` (PK), `notebook_id` (FK `notebooks`), `title`, `source_type` (`pdf|text|vtt|youtube|web`), `original_url`, `storage_path`, `status` (`queued|processing|ready|failed`, default `'queued'`), `error_message`, `created_at`, `updated_at`.
 
-### `public.notebooks` — [001_initial_schema.sql](../supabase/migrations/001_initial_schema.sql)
-Each notebook groups learning sources for one user.
+### Vector Table (`006`–`007`)
+- **`public.source_chunks`:** `id` (PK), `source_id` (FK `sources`), `notebook_id` (FK `notebooks`), `chunk_index` (`UNIQUE (source_id, chunk_index)`), `content`, `embedding` (`extensions.vector(768)`), `page_number`, `start_seconds`, `end_seconds`, plus `source_url` & `title` (migration `007`), `created_at`.
 
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | `uuid` PK | `gen_random_uuid()` |
-| `user_id` | `uuid` NOT NULL | FK → `auth.users(id) ON DELETE CASCADE` |
-| `title` | `text` NOT NULL | Check: `char_length(trim(title)) between 1 and 120` |
-| `description` | `text` | Check: `char_length(description) <= 500` |
-| `created_at` / `updated_at` | `timestamptz` | Default `now()`; `updated_at` currently set by app on update |
-
-### `public.sources` — [001_initial_schema.sql](../supabase/migrations/001_initial_schema.sql)
-Represents an uploaded file or saved URL inside a notebook.
-
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | `uuid` PK | `gen_random_uuid()` (for uploads, frontend generates UUID to match Storage path) |
-| `notebook_id` | `uuid` NOT NULL | FK → `public.notebooks(id) ON DELETE CASCADE` |
-| `title` | `text` NOT NULL | Display title |
-| `source_type` | `text` NOT NULL | Check: `'pdf'`, `'text'`, `'vtt'`, `'youtube'`, `'web'` |
-| `original_url` | `text` | Set for YouTube / webpage sources |
-| `storage_path` | `text` | `user-id/notebook-id/source-id/original.<ext>` for file sources |
-| `status` | `text` NOT NULL | Default `'queued'`; check: `'queued'`, `'processing'`, `'ready'`, `'failed'` |
-| `error_message` | `text` | Safe worker-written failure message |
-| `created_at` / `updated_at` | `timestamptz` | Default `now()` |
-
-### `public.source_chunks` — [006_source_chunks_pgvector.sql](../supabase/migrations/006_source_chunks_pgvector.sql) + [007](../supabase/migrations/007_source_processing_metadata.sql)
-Stores chunked text + 768-dim Gemini embeddings for semantic retrieval.
-
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | `uuid` PK | `gen_random_uuid()` |
-| `source_id` | `uuid` NOT NULL | FK → `public.sources(id) ON DELETE CASCADE` |
-| `notebook_id` | `uuid` NOT NULL | FK → `public.notebooks(id) ON DELETE CASCADE` |
-| `chunk_index` | `integer` NOT NULL | `UNIQUE (source_id, chunk_index)` prevents duplicates |
-| `content` | `text` NOT NULL | Chunk text |
-| `embedding` | `extensions.vector(768)` NOT NULL | Matches `gemini-embedding-001` (`outputDimensionality: 768`) |
-| `page_number` | `integer` | Preserved for PDF chunks |
-| `start_seconds` / `end_seconds` | `numeric` | True cue range for VTT & YouTube chunks |
-| `source_url` / `title` | `text` | Added by pending migration `007` |
-| `created_at` | `timestamptz` | Default `now()` |
+### Quiz & Flashcard Tables (`009`)
+- **`public.quiz_sets`:** `id` (PK), `notebook_id` (FK `notebooks`), `user_id` (FK `auth.users`), `title` (`1..160` trimmed), `difficulty` (`easy|medium|hard`), `question_type` (`mcq|true_false`), `created_at`.
+- **`public.quiz_questions`:** `id` (PK), `quiz_id` (FK `quiz_sets`), `question`, `options` (`jsonb`), `correct_answer`, `explanation`, `difficulty` (`easy|medium|hard`), `question_order` (`>= 0`, `UNIQUE (quiz_id, question_order)`).
+- **`public.flashcard_sets`:** `id` (PK), `notebook_id` (FK `notebooks`), `user_id` (FK `auth.users`), `title` (`1..160` trimmed), `created_at`.
+- **`public.flashcards`:** `id` (PK), `set_id` (FK `flashcard_sets`), `front`, `back`, `difficulty` (`easy|medium|hard`), `card_order` (`>= 0`, `UNIQUE (set_id, card_order)`).
 
 ---
 
-## 4. Extensions, Triggers, Functions & Indexes
+## 4. Extensions, Indexes & RPC Functions
 
-- **Extensions:**
-  - `pgcrypto` — [001_initial_schema.sql](../supabase/migrations/001_initial_schema.sql)
-  - `vector` (in `extensions` schema) — [006_source_chunks_pgvector.sql](../supabase/migrations/006_source_chunks_pgvector.sql)
+- **Extensions:** `pgcrypto` (`001`), `vector` in `extensions` schema (`006`).
 - **Indexes:**
-  - `notebooks_user_id_idx` on `public.notebooks(user_id)` — [001](../supabase/migrations/001_initial_schema.sql)
-  - `sources_notebook_id_idx` on `public.sources(notebook_id)` — [001](../supabase/migrations/001_initial_schema.sql)
-  - `sources_status_idx` on `public.sources(status)` — [001](../supabase/migrations/001_initial_schema.sql)
-  - `source_chunks_source_id_idx` on `public.source_chunks(source_id)` — [006](../supabase/migrations/006_source_chunks_pgvector.sql)
-  - `source_chunks_notebook_id_idx` on `public.source_chunks(notebook_id)` — [006](../supabase/migrations/006_source_chunks_pgvector.sql)
-  - `source_chunks_embedding_idx` — **HNSW** cosine index (`extensions.vector_cosine_ops`) — [006](../supabase/migrations/006_source_chunks_pgvector.sql)
-- **Triggers & Functions:**
-  - `public.handle_new_user()` (`SECURITY DEFINER`, `set search_path = ''`) + trigger `on_auth_user_created` (`after insert on auth.users`) — [003_signup_profile_trigger.sql](../supabase/migrations/003_signup_profile_trigger.sql)
-  - `public.replace_source_chunks(p_source_id, p_notebook_id, p_chunks)` (`SECURITY DEFINER`, granted **only** to `service_role`) — [007_source_processing_metadata.sql](../supabase/migrations/007_source_processing_metadata.sql) *(pending manual apply)*
+  - `notebooks_user_id_idx` (`001`)
+  - `sources_notebook_id_idx`, `sources_status_idx` (`001`)
+  - `source_chunks_source_id_idx`, `source_chunks_notebook_id_idx`, **`source_chunks_embedding_idx`** (HNSW `extensions.vector_cosine_ops`) (`006`)
+  - `quiz_sets_notebook_id_idx`, `quiz_sets_user_id_idx`, `quiz_questions_quiz_id_idx` (`009`)
+  - `flashcard_sets_notebook_id_idx`, `flashcard_sets_user_id_idx`, `flashcards_set_id_idx` (`009`)
+- **Database Functions:**
+  - `public.handle_new_user()` (`SECURITY DEFINER`, `set search_path = ''`) — signup trigger (`003`).
+  - `public.replace_source_chunks(p_source_id, p_notebook_id, p_chunks)` (`SECURITY DEFINER`, **granted only to `service_role`**) — atomic chunk replacement (`007`).
+  - `public.match_source_chunks(p_query_embedding, p_notebook_id, p_match_count)` (`SECURITY INVOKER`, granted to `authenticated` and `service_role`) — cosine similarity search joining `public.sources` where `status = 'ready'`, clamping limit `1..20`, omitting `embedding` (`008`).
 
 ---
 
-## 5. Row Level Security (RLS) Policies
+## 5. Row Level Security (RLS) & Privileges
 
-RLS is enabled on `profiles`, `notebooks`, `sources`, and `source_chunks`. Every policy uses `(select auth.uid())` so PostgreSQL evaluates the user ID once per query instead of per row.
+RLS is enabled on **all 8 tables**. Every policy uses `(select auth.uid())`.
 
-| Table | Policy Name | Operation | Rule | Migration |
-| --- | --- | --- | --- | --- |
-| `profiles` | `Users can view own profile` | `SELECT` | `id = (select auth.uid())` | [002](../supabase/migrations/002_rls_policies.sql) |
-| `profiles` | `Users can update own profile` | `UPDATE` | `id = (select auth.uid())` | [002](../supabase/migrations/002_rls_policies.sql) |
-| `notebooks` | `Users can view own notebooks` | `SELECT` | `user_id = (select auth.uid())` | [002](../supabase/migrations/002_rls_policies.sql) |
-| `notebooks` | `Users can create own notebooks` | `INSERT` | `user_id = (select auth.uid())` | [002](../supabase/migrations/002_rls_policies.sql) |
-| `notebooks` | `Users can update own notebooks` | `UPDATE` | `user_id = (select auth.uid())` | [002](../supabase/migrations/002_rls_policies.sql) |
-| `notebooks` | `Users can delete own notebooks` | `DELETE` | `user_id = (select auth.uid())` | [002](../supabase/migrations/002_rls_policies.sql) |
-| `sources` | `Users can view own sources` | `SELECT` | Owns parent notebook | [002](../supabase/migrations/002_rls_policies.sql) |
-| `sources` | `Users can create sources in own notebooks` | `INSERT` | Owns notebook *(tightened in pending `005`: must start `'queued'`, `error_message IS NULL`, valid path/URL)* | [002](../supabase/migrations/002_rls_policies.sql) / [005](../supabase/migrations/005_restrict_source_updates.sql) |
-| `sources` | `Users can update own sources` | `UPDATE` | **Security fix in pending `005`: dropped** so clients cannot forge `status` or `error_message` | [005](../supabase/migrations/005_restrict_source_updates.sql) |
-| `sources` | `Users can delete own sources` | `DELETE` | Owns parent notebook | [002](../supabase/migrations/002_rls_policies.sql) |
-| `source_chunks` | `Users read their own source chunks` | `SELECT` | Owns parent notebook *(no client write policies; writes revoked in pending `007`)* | [006](../supabase/migrations/006_source_chunks_pgvector.sql) / [007](../supabase/migrations/007_source_processing_metadata.sql) |
+| Table | `SELECT` | `INSERT` | `UPDATE` | `DELETE` | Migration |
+| --- | --- | --- | --- | --- | --- |
+| `profiles` | Own (`id = auth.uid()`) | Trigger only | Own (`id = auth.uid()`) | — | [002](../supabase/migrations/002_rls_policies.sql), [003](../supabase/migrations/003_signup_profile_trigger.sql) |
+| `notebooks` | Own | Own | Own | Own | [002](../supabase/migrations/002_rls_policies.sql) |
+| `sources` | Owns notebook | Owns notebook *(tightened in `005`)* | **Dropped in `005`** | Owns notebook | [002](../supabase/migrations/002_rls_policies.sql), [005](../supabase/migrations/005_restrict_source_updates.sql) |
+| `source_chunks` | Owns notebook | Revoked (`007`) | Revoked (`007`) | Revoked (`007`) | [006](../supabase/migrations/006_source_chunks_pgvector.sql), [007](../supabase/migrations/007_source_processing_metadata.sql) |
+| `quiz_sets` | Own + owns notebook | Revoked | Revoked | Own + owns notebook | [009](../supabase/migrations/009_quizzes_and_flashcards.sql) |
+| `quiz_questions` | **REVOKED (0 policies)** | **REVOKED** | **REVOKED** | **REVOKED** | [009](../supabase/migrations/009_quizzes_and_flashcards.sql) |
+| `flashcard_sets` | Own + owns notebook | Revoked | Revoked | Own + owns notebook | [009](../supabase/migrations/009_quizzes_and_flashcards.sql) |
+| `flashcards` | Owns set + notebook | Revoked | Revoked | Revoked | [009](../supabase/migrations/009_quizzes_and_flashcards.sql) |
 
 ---
 
-## 6. Private Storage Configuration (`learnlm-sources`)
+## 6. Private Storage (`learnlm-sources`)
 
-Defined and tracked in [004_storage_rls_policies.sql](../supabase/migrations/004_storage_rls_policies.sql):
-
-- **Bucket:** `learnlm-sources` (**Private** — never use public URLs; use 60-second signed URLs)
-- **Max size:** 10 MB (verify in Supabase Dashboard bucket settings)
-- **Allowed MIME types:** `application/pdf`, `text/plain`, `text/vtt`
-- **Object path format:** `user-id/notebook-id/source-id/original.extension`
-- **Storage RLS Policies on `storage.objects`:**
-  - `Users upload files to own notebooks` (`INSERT`) — bucket matches, folder `[1]` = `auth.uid()`, folder `[2]` is a notebook owned by `auth.uid()`
-  - `Users read files from own notebooks` (`SELECT`) — same check
-  - `Users delete files from own notebooks` (`DELETE`) — same check
+Tracked in [004_storage_rls_policies.sql](../supabase/migrations/004_storage_rls_policies.sql):
+- **Private bucket** (never public URLs; previewed with 60-second signed URLs).
+- **Max size:** 10 MB; **MIME types:** `application/pdf`, `text/plain`, `text/vtt`.
+- **Path format:** `user-id/notebook-id/source-id/original.<ext>`.
+- **Policies (`INSERT`, `SELECT`, `DELETE`):** verify `bucket_id = 'learnlm-sources'`, folder `[1]` = `auth.uid()`, and folder `[2]` is a notebook owned by `auth.uid()`.

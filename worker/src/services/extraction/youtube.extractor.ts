@@ -30,7 +30,20 @@ export async function extractYouTubeTranscript(
   try {
     rawItems = await YoutubeTranscript.fetchTranscript(videoId);
   } catch (error) {
+    const errName = error instanceof Error ? error.name.toLowerCase() : "";
     const msg = error instanceof Error ? error.message.toLowerCase() : "";
+
+    if (
+      errName.includes("toomanyrequest") ||
+      msg.includes("too many requests") ||
+      msg.includes("captcha")
+    ) {
+      throw new IngestionError(
+        "YouTube blocked automatic transcript fetching from our cloud server (rate limit/CAPTCHA). Please download the video's .vtt or .txt transcript and upload it as a file instead.",
+        { retryable: false, cause: error }
+      );
+    }
+
     if (
       msg.includes("disabled") ||
       msg.includes("not available") ||
@@ -38,13 +51,13 @@ export async function extractYouTubeTranscript(
       msg.includes("impossible to retrieve")
     ) {
       throw new IngestionError(
-        "Transcripts are disabled or unavailable for this YouTube video.",
+        "Transcripts are disabled or unavailable for this YouTube video. Try another video with captions enabled, or upload a .vtt or .txt transcript file instead.",
         { retryable: false, cause: error }
       );
     }
 
     throw new IngestionError(
-      "Unable to retrieve the transcript for this YouTube video right now.",
+      "Could not fetch this YouTube transcript right now. Try again later, or upload the video's .vtt or .txt transcript file instead.",
       { retryable: true, cause: error }
     );
   }
@@ -74,7 +87,7 @@ export async function extractYouTubeTranscript(
 
   if (segments.length === 0) {
     throw new IngestionError(
-      "No transcript content was found for this YouTube video."
+      "No transcript text was found for this YouTube video. Please upload a .vtt or .txt transcript file instead."
     );
   }
 

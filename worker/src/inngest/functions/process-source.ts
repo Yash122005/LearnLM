@@ -30,13 +30,83 @@ const sourceIdSchema = z.string().uuid();
  * so Inngest retries transient failures.
  */
 function toInngestError(error: unknown): Error {
-  if (error instanceof IngestionError && !error.retryable) {
-    return new NonRetriableError(error.userMessage, { cause: error });
+  if (error instanceof IngestionError) {
+    if (!error.retryable) {
+      return new NonRetriableError(error.userMessage, { cause: error });
+    }
+    // Always pass `userMessage` (never `internalMessage`) across Inngest serialization.
+    const safeError = new Error(error.userMessage, { cause: error });
+    safeError.name = "IngestionError";
+    return safeError;
   }
   if (error instanceof Error) {
     return error;
   }
   return new Error("Source processing failed unexpectedly.");
+}
+
+interface SerializedInngestError {
+  name?: unknown;
+  error?: unknown;
+  message?: unknown;
+}
+
+/**
+ * Safely extracts our curated user-facing message inside Inngest `onFailure`.
+ * Inngest serializes errors over HTTP into `inngest/function.failed`, so
+ * `instanceof IngestionError` / `instanceof NonRetriableError` is false here.
+ */
+function getSafeFailureMessage(
+  error: unknown,
+  eventError: SerializedInngestError | undefined
+): string {
+  const fallback =
+    "Processing failed after multiple attempts. Please try again.";
+
+  if (error instanceof IngestionError) {
+    return error.userMessage.slice(0, 300);
+  }
+
+  const errorKind =
+    typeof eventError?.error === "string"
+      ? eventError.error
+      : typeof eventError?.name === "string"
+        ? eventError.name
+        : "";
+  const errorName =
+    typeof eventError?.name === "string" ? eventError.name : "";
+
+  const isKnownSafeType =
+    error instanceof NonRetriableError ||
+    errorKind === "NonRetriableError" ||
+    errorKind === "IngestionError" ||
+    errorName === "NonRetriableError" ||
+    errorName === "IngestionError";
+
+  if (!isKnownSafeType) {
+    return fallback;
+  }
+
+  const rawMessage =
+    error instanceof Error && error.message.trim()
+      ? error.message
+      : typeof eventError?.message === "string"
+        ? eventError.message
+        : "";
+
+  const cleaned = rawMessage
+    .replace(/^(NonRetriableError|IngestionError):\s*/i, "")
+    .trim();
+
+  const looksSafeText =
+    cleaned.length > 0 &&
+    !cleaned.includes("\n") &&
+    !cleaned.includes("{") &&
+    !/api[_-]?key|service[_-]?role|bearer\s|authorization|token|password/i.test(
+      cleaned
+    );
+
+  return looksSafeText ? cleaned.slice(0, 300) : fallback;
 }
 
 /**
@@ -121,15 +191,13 @@ export const processSource = inngest.createFunction(
       }
 
       // Only persist safe, user-facing messages (never stack traces or secrets).
-      const safeMessage =
-        error instanceof IngestionError
-          ? error.userMessage
-          : error instanceof NonRetriableError
-            ? error.message
-            : "Processing failed after multiple attempts. Please try again.";
+      const safeMessage = getSafeFailureMessage(
+        error,
+        event.data.error as SerializedInngestError | undefined
+      );
 
       try {
-        await updateSourceStatus(sourceId, "failed", safeMessage.slice(0, 300));
+        await updateSourceStatus(sourceId, "failed", safeMessage);
       } catch (statusError) {
         console.error(
           `[process-source] Failed to mark source ${sourceId} as failed:`,
